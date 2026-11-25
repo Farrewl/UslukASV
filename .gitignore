@@ -7,3 +7,15 @@
 *.tiff
 *.webp
 *.svg
+# Python runtime
+__pycache__/
+*.py[cod]
+.venv/
+
+# Hasil build Rust
+rust/target/
+rust/*.so
+rust/*.dll
+
+# Tangkapan kamera
+captures/

@@ -1,20 +1,44 @@
 from . import config as cfg
-from ultralytics import YOLO
+from . import hub
+from . import rust_core as rc
+from . import camera as cam_mod
+from . import mavlink as mav_mod
+from .vision import OnnxYOLO as YOLO
 from pymavlink import mavutil
-from PyQt5.QtCore import QThread, pyqtSignal
 import numpy as np
-import sys, time, math, cv2, csv, redis, base64, threading, requests, random, subprocess, re
+import sys, time, math, cv2, csv, base64, threading, subprocess, re
 import os, json
 
 try:
-    import skfuzzy as fuzz
-    from skfuzzy import control as ctrl
-    FUZZY_ENABLED = True
-    print("Berhasil mengimpor scikit-fuzzy.")
+    from PyQt5.QtCore import QThread, pyqtSignal
 except ImportError:
-    print("PERINGATAN: Gagal mengimpor scikit-fuzzy. Fuzzy logic akan DIMATIKAN.")
-    print("Silakan install dengan: pip install scikit-fuzzy")
-    FUZZY_ENABLED = False
+    # Shim headless: API sama, tanpa Qt.
+    class QThread(threading.Thread):
+        def __init__(self, parent=None):
+            super().__init__(daemon=True)
+        def isRunning(self):
+            return self.is_alive()
+        def wait(self, ms=None):
+            self.join(None if ms is None else ms / 1000.0)
+        def terminate(self):
+            pass
+
+    class pyqtSignal:
+        def __init__(self, *_types):
+            self._slots = []
+        def connect(self, fn):
+            self._slots.append(fn)
+        def disconnect(self, fn=None):
+            if fn is None:
+                self._slots.clear()
+            elif fn in self._slots:
+                self._slots.remove(fn)
+        def emit(self, payload):
+            for fn in list(self._slots):
+                try:
+                    fn(payload)
+                except Exception as e:
+                    print(f"signal handler error: {e}")
 
 
 WAYPOINTS = [] 
@@ -24,60 +48,8 @@ TUNING_FILE = cfg.TUNING_FILE
 
 class VisionOffboardNavigator:
 
-    def _create_gate_controller(self):
-        print("Membuat Gate_Controller (Fuzzy Sugeno)...")
-        jarak = ctrl.Antecedent(np.arange(0, 2.01, 0.1), 'Jarak')
-        error = ctrl.Antecedent(np.arange(0, 321, 1), 'Error')
-        p_gain = ctrl.Consequent(np.arange(0, 3.01, 0.1), 'P_GAIN')
-        jarak['DEKAT'] = fuzz.trapmf(jarak.universe, [0, 0, 0.2, 0.4])     
-        jarak['SEDANG'] = fuzz.trapmf(jarak.universe, [0.3, 0.5, 0.7, 0.8]) 
-        jarak['JAUH'] = fuzz.trapmf(jarak.universe, [0.7, 0.8, 1.0, 1.0])   
-        error['KECIL'] = fuzz.trapmf(error.universe, [0, 0, 20, 40])
-        error['SEDANG'] = fuzz.trapmf(error.universe, [30, 60, 100, 130])
-        error['BESAR'] = fuzz.trapmf(error.universe, [110, 150, 320, 320])
-        p_gain['RENDAH'] = 1.0  
-        p_gain['SEDANG'] = 1.9  
-        p_gain['TINGGI'] = 2.5  
-        rule1 = ctrl.Rule(jarak['DEKAT'] & error['KECIL'], p_gain['RENDAH'])
-        rule2 = ctrl.Rule(jarak['DEKAT'] & error['SEDANG'], p_gain['SEDANG']) 
-        rule3 = ctrl.Rule(jarak['DEKAT'] & error['BESAR'], p_gain['TINGGI']) 
-        rule4 = ctrl.Rule(jarak['SEDANG'] & error['KECIL'], p_gain['RENDAH']) 
-        rule5 = ctrl.Rule(jarak['SEDANG'] & error['SEDANG'], p_gain['SEDANG']) 
-        rule6 = ctrl.Rule(jarak['SEDANG'] & error['BESAR'], p_gain['TINGGI'])
-        rule7 = ctrl.Rule(jarak['JAUH'] & error['KECIL'], p_gain['SEDANG']) 
-        rule8 = ctrl.Rule(jarak['JAUH'] & error['SEDANG'], p_gain['TINGGI'])
-        rule9 = ctrl.Rule(jarak['JAUH'] & error['BESAR'], p_gain['TINGGI']) 
-        gate_ctrl_system = ctrl.ControlSystem([rule1, rule2, rule3, rule4, rule5, rule6, rule7, rule8, rule9])
-        gate_controller = ctrl.ControlSystemSimulation(gate_ctrl_system)
-        print("Gate_Controller (Fuzzy) berhasil dibuat.")
-        return gate_controller
-
-    def _create_docking_controller(self):
-        print("Membuat Docking_Controller (Fuzzy Sugeno)...")
-        jarak = ctrl.Antecedent(np.arange(0, 10.01, 0.1), 'Jarak')
-        error = ctrl.Antecedent(np.arange(0, 321, 1), 'Error')
-        p_gain = ctrl.Consequent(np.arange(0, 3.01, 0.1), 'P_GAIN')
-        jarak['DEKAT'] = fuzz.trapmf(jarak.universe, [0.05, 0.08, 0.12, 0.15])  
-        jarak['SEDANG'] = fuzz.trapmf(jarak.universe, [0.13, 0.18, 0.25, 0.35])  
-        jarak['JAUH'] = fuzz.trapmf(jarak.universe, [0.3, 0.4, 1.0, 1.0]) 
-        error['KECIL'] = fuzz.trapmf(error.universe, [0, 0, 15, 30])    
-        error['SEDANG'] = fuzz.trapmf(error.universe, [25, 50, 80, 100])
-        error['BESAR'] = fuzz.trapmf(error.universe, [90, 120, 320, 320])
-        p_gain['RENDAH'] = 0.5  
-        p_gain['SEDANG'] = 1.2  
-        p_gain['TINGGI'] = 1.9  
-        rule1 = ctrl.Rule(jarak['DEKAT'], p_gain['RENDAH']) 
-        rule2 = ctrl.Rule(jarak['SEDANG'] & error['KECIL'], p_gain['RENDAH'])
-        rule3 = ctrl.Rule(jarak['SEDANG'] & error['SEDANG'], p_gain['SEDANG'])
-        rule4 = ctrl.Rule(jarak['SEDANG'] & error['BESAR'], p_gain['TINGGI'])
-        rule5 = ctrl.Rule(jarak['JAUH'] & error['KECIL'], p_gain['SEDANG'])
-        rule6 = ctrl.Rule(jarak['JAUH'] & error['SEDANG'], p_gain['TINGGI'])
-        rule7 = ctrl.Rule(jarak['JAUH'] & error['BESAR'], p_gain['TINGGI'])
-        docking_ctrl_system = ctrl.ControlSystem([rule1, rule2, rule3, rule4, rule5, rule6, rule7])
-        docking_controller = ctrl.ControlSystemSimulation(docking_ctrl_system)
-        print("Docking_Controller (Fuzzy) berhasil dibuat.")
-        return docking_controller
-
+    # Fuzzy P-gain tiap misi (gate & docking) dihitung di Rust:
+    # rust_core.gate_p_gain() / rust_core.docking_p_gain().
 
     def __init__(self, config):
         self.config = config
@@ -90,6 +62,7 @@ class VisionOffboardNavigator:
         self.blue_box_model = None 
         
         self.cap = None
+        self.flip_camera = getattr(config, 'CAMERA_MIRROR', False)
         self.master = None
         self.wp_photo_cap = None
         
@@ -108,24 +81,12 @@ class VisionOffboardNavigator:
         self.gate_controller = None
         self.docking_controller = None
         self.last_used_p_gain = 0.0 
+        if not rc.AVAILABLE:
+            raise RuntimeError(rc._BUILD_HINT)
+        print(f"Core komputasi Rust aktif: {rc.LIB_PATH}")
         
-        if FUZZY_ENABLED:
-            try:
-                self.gate_controller = self._create_gate_controller()
-                self.docking_controller = self._create_docking_controller()
-                print("Fuzzy Logic Controllers SIAP.")
-            except Exception as e:
-                print(f"FATAL: Gagal membuat Fuzzy Controllers: {e}")
-        
-        self.redis_client = None
-        try:
-            print(f"Menghubungkan ke Redis di {self.config.REDIS_HOST}:{self.config.REDIS_PORT}...")
-            self.redis_client = redis.Redis(host=self.config.REDIS_HOST, port=self.config.REDIS_PORT, decode_responses=True)
-            self.redis_client.ping()
-            print("Berhasil terhubung ke Redis.")
-        except Exception as e:
-            print(f"PERINGATAN: Gagal terhubung ke Redis: {e}. Web dashboard tidak akan berfungsi.")
-            self.redis_client = None
+        # Bus in-process menggantikan Redis: dashboard lokal di modules/web.py.
+        self.redis_client = hub.get_bus()
         
         try:
             print(f"Memuat model GATE: {self.config.MODEL_PATH}..."); 
@@ -154,38 +115,38 @@ class VisionOffboardNavigator:
             print(f"PERINGATAN: Gagal memuat model BOX BIRU: {e}. Misi foto WP 8 tidak akan berfungsi.")
             self.blue_box_model = None
 
-        print(f"Membuka kamera utama (Indeks {self.config.CAMERA_INDEX})...");
-        self.cap = cv2.VideoCapture(self.config.CAMERA_INDEX, cv2.CAP_DSHOW)
-        
-        if not self.cap.isOpened(): 
-            raise IOError(f"FATAL: Tidak bisa membuka kamera utama di indeks {self.config.CAMERA_INDEX}.")
-
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.FRAME_WIDTH)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.FRAME_HEIGHT)
-        
-        print("Kamera utama terbuka. Melakukan 'warm-up'...")
-        start_warmup = time.time()
-        warmup_success = False
-        while time.time() - start_warmup < 3.0:
-            ret, _ = self.cap.read()
-            if ret:
-                warmup_success = True
-                break
-            time.sleep(0.1)
-        if not warmup_success: print("PERINGATAN: Kamera utama tidak mengirimkan frame.")
+        print(f"Mencari kamera eksternal (indeks awal {self.config.CAMERA_INDEX})...")
+        self.cap, self.camera_index = cam_mod.open_camera(
+            self.config.CAMERA_INDEX, self.config.FRAME_WIDTH, self.config.FRAME_HEIGHT,
+            self.config.CAMERA_FPS)
+        if self.cap is None:
+            print("PERINGATAN: Kamera tidak ada. Mode tanpa kamera (frame hitam).")
         
         print(f"Kamera foto WP (Indeks {self.config.WAYPOINT_PHOTO_CAMERA_INDEX}) akan dibuka nanti saat diperlukan.")
-        self.wp_photo_cap = None 
+        self.wp_photo_cap = None
 
-        print(f"Menghubungkan ke PX4 di: {self.config.SERIAL_PORT}...");
-        try:
-            self.master = mavutil.mavlink_connection(self.config.SERIAL_PORT, baud=self.config.BAUD_RATE, autoreconnect=True)
-            self.master.wait_heartbeat()
-            print("Heartbeat diterima.")
-        except Exception as e:
-            if self.cap and self.cap.isOpened(): self.cap.release()
-            if self.wp_photo_cap and self.wp_photo_cap.isOpened(): self.wp_photo_cap.release()
-            raise ConnectionError(f"FATAL: Gagal terhubung: {e}")
+        # Kamera ke-2: feed docking box biru (panel atas dashboard).
+        self.secondary_frame = None
+        self.secondary_index = None
+        self.last_blue_dets = []
+        self._cap2_retry = 0.0
+        self.cap2 = None
+        self._open_secondary()
+
+
+        print(f"Menghubungkan ke PX4 (port: {self.config.SERIAL_PORT})...")
+        self.master, mav_label = mav_mod.connect(self.config.SERIAL_PORT, self.config.BAUD_RATE)
+        if self.master is None:
+            print(f"PERINGATAN: PX4 tidak terjangkau ({mav_label}). Mencoba ulang di loop.")
+        else:
+            self.mav_link = mav_label
+            mav_mod.request_streams(self.master)
+        self.last_mav_retry = 0.0
+        self.last_telem_time = 0.0
+        self.gps_fix = None
+        self.gps_sats = None
+        self.current_voltage = None
+        self.current_battery_pct = None
 
         self.current_lat, self.current_lon, self.current_yaw_rad = None, None, None
         
@@ -199,6 +160,7 @@ class VisionOffboardNavigator:
         
         self.frame_counter = 0
         self.last_detections = {}
+        self._det_hold = 0
         self.last_stream_time = 0
         self.leg_start_lat, self.leg_start_lon = None, None 
         self.last_vision_correction_rad = 0.0
@@ -218,6 +180,7 @@ class VisionOffboardNavigator:
         
         self.redis_publish_data = None
         self.redis_frame_lock = threading.Lock()
+        self._last_stream_t = 0.0
         self.redis_stop_event = threading.Event()
         self.redis_publish_thread = threading.Thread(target=self._redis_publish_loop, daemon=True)
 
@@ -235,6 +198,8 @@ class VisionOffboardNavigator:
                     frame_to_publish = frame_to_publish.copy() 
                     self.redis_publish_data = None 
             
+            if frame_to_publish is not None and self.redis_client and not self.redis_client.subs:
+                frame_to_publish = None
             if frame_to_publish is not None and self.redis_client:
                 try:
                     _, buffer = cv2.imencode('.jpg', frame_to_publish, [cv2.IMWRITE_JPEG_QUALITY, 60])
@@ -294,7 +259,7 @@ class VisionOffboardNavigator:
         pubsub.subscribe("asv_commands")
         
         while not self.command_stop_event.is_set():
-            message = pubsub.get_message()
+            message = pubsub.get_command()
             if message and message['type'] == 'message':
                 try:
                     data = json.loads(message['data'])
@@ -320,16 +285,33 @@ class VisionOffboardNavigator:
 
         self.running = True 
 
-        while self.running and (self.current_lat is None or self.current_yaw_rad is None):
+        # Tunggu telemetri pertama, tapi kamera tetap tampil (benar-benar jelas untuk bench).
+        wait_start = time.time()
+        while self.running and (self.current_lat is None or self.current_yaw_rad is None) \
+                and (time.time() - wait_start) < 10.0:
             self._update_telemetry()
+            self._publish_telemetry()
             self._stream_offboard_command(0.0, self.current_yaw_rad or 0, "INIT")
-            time.sleep(0.1)
-            frame_kosong = np.zeros((self.processing_height, self.processing_width, 3), dtype=np.uint8)
-            cv2.putText(frame_kosong, "Waiting for GPS 3D Fix...", (30, self.processing_height // 2), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
-            data_packet = {"lat": 0.0, "lon": 0.0, "yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0, "state": "WAITING_GPS", "target_wp_idx": 0, "dist_to_wp_m": 0.0, "frame": frame_kosong}
-            data_signal.emit(data_packet)
+            self._update_secondary()
+            ok_frame, frame_high = self.cap.read() if self.cap is not None else (False, None)
+            if ok_frame and frame_high is not None:
+                if self.flip_camera:
+                    frame_high = cv2.flip(frame_high, 1)
+                frame_idle = cv2.resize(frame_high, (self.processing_width, self.processing_height))
+                self._detect_objects(frame_idle, self.gate_model)
+                status_idle = "WAITING_GPS"
+            else:
+                frame_idle = np.zeros((self.processing_height, self.processing_width, 3), dtype=np.uint8)
+                cv2.putText(frame_idle, "Waiting for GPS 3D Fix...", (30, self.processing_height // 2),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
+                status_idle = "WAITING_GPS (NO CAM)"
+            self._stream_frame(frame_idle, status_idle)
+            data_signal.emit({"lat": 0.0, "lon": 0.0, "yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0,
+                              "state": "WAITING_GPS", "target_wp_idx": 0, "dist_to_wp_m": 0.0,
+                              "frame": frame_idle})
+            time.sleep(0.05)
 
-        if self.running and self.waypoints:
+        if self.running and self.waypoints and self.current_lat is not None:
             self.leg_start_lat = self.current_lat
             self.leg_start_lon = self.current_lon
             print(f"Posisi awal leg diatur ke: {self.leg_start_lat:.6f}, {self.leg_start_lon:.6f}")
@@ -341,7 +323,8 @@ class VisionOffboardNavigator:
                 self._update_telemetry()
                 self._publish_telemetry()
 
-                ret, frame_high_res = self.cap.read()
+                self._update_secondary()
+                ret, frame_high_res = self.cap.read() if self.cap is not None else (False, None)
 
                 frame_raw = None
 
@@ -352,6 +335,8 @@ class VisionOffboardNavigator:
                     time.sleep(0.1)
                     frame_raw = frame.copy()
                 else:
+                    if self.flip_camera:
+                        frame_high_res = cv2.flip(frame_high_res, 1)
                     frame = cv2.resize(frame_high_res, (self.processing_width, self.processing_height), interpolation=cv2.INTER_LINEAR)
                     frame_raw = frame.copy()
 
@@ -360,11 +345,12 @@ class VisionOffboardNavigator:
 
                 if self.current_lat is None or self.current_yaw_rad is None:
                     print_status = "NO_TELEM (IDLE)"
+                    self._detect_objects(frame, self.gate_model)
                     self._stream_offboard_command(0.0, self.current_yaw_rad or 0, "NO_TELEM (IDLE)")
                     self._set_state_and_publish("NO_TELEM")
+                    self._stream_frame(frame, print_status)
                     data_packet = {"lat": 0.0, "lon": 0.0, "yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0, "state": self.current_state, "target_wp_idx": self.current_waypoint_index, "dist_to_wp_m": 0.0, "frame": frame}
                     data_signal.emit(data_packet)
-                    time.sleep(0.5)
                     continue
 
                 if not self.waypoints or self.current_waypoint_index >= len(self.waypoints):
@@ -375,6 +361,8 @@ class VisionOffboardNavigator:
                         self._set_state_and_publish("MISSION_COMPLETE")
                         print_status = "MISSION_COMPLETE (IDLE)"
 
+                    self._detect_objects(frame, self.gate_model)
+                    self._stream_frame(frame, print_status)
                     self._stream_offboard_command(0.0, self.current_yaw_rad or 0, print_status)
                     current_pitch_deg = 0.0; current_roll_deg = 0.0
                     if self.last_attitude_msg:
@@ -738,7 +726,6 @@ class VisionOffboardNavigator:
                                             cv2.imwrite(fname_full, frame_b)
                                             print(f"[WP 8] FOTO SUKSES: {fname_full}")
                                             
-                                            threading.Thread(target=self._upload_snapshot_to_server, args=(fname_full, fname_short), daemon=True).start()
                                             foto_sukses = True
                                             break
                                         else:
@@ -758,8 +745,6 @@ class VisionOffboardNavigator:
                                         os.makedirs(self.config.WAYPOINT_PHOTO_DIR)
                                     
                                     cv2.imwrite(fname_full, last_frame_bawah)
-                                    # Tetap upload ke web
-                                    threading.Thread(target=self._upload_snapshot_to_server, args=(fname_full, fname_short), daemon=True).start()
 
                                 cam_bawah.release()
                             else:
@@ -769,10 +754,9 @@ class VisionOffboardNavigator:
                             
                             # D. Nyalakan Lagi Kamera Navigasi
                             print("[WP 8] Restarting Nav Camera...")
-                            self.cap = cv2.VideoCapture(self.config.CAMERA_INDEX, cv2.CAP_DSHOW)
-                            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.FRAME_WIDTH)
-                            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.FRAME_HEIGHT)
-                            for _ in range(5): self.cap.read() 
+                            self.cap, self.camera_index = cam_mod.open_camera(
+                                self.config.CAMERA_INDEX, self.config.FRAME_WIDTH,
+                                self.config.FRAME_HEIGHT, self.config.CAMERA_FPS)
 
                         print_status = f"PHOTO_BLUE (Snap!)"
                     
@@ -892,35 +876,17 @@ class VisionOffboardNavigator:
                     jarak_ke_wp, box_distance, red_box_distance, print_status
                 )
 
-                if self.redis_client:
-                    with self.redis_frame_lock:
-                        if self.redis_publish_data is None:
-                            # Pastikan frame_raw tersedia, jika tidak gunakan frame sebagai fallback
-                            if self.stream_display_mode == "processed":
-                                img_to_send = frame
-                            else:
-                                img_to_send = frame_raw if 'frame_raw' in locals() and frame_raw is not None else frame
-                            
-                            # --- KUMPULKAN DATA TEXT DI SINI ---
-                            # Siapkan string untuk P-Gain
-                            gain_str = f"{self.last_used_p_gain:.2f}"
-                            if FUZZY_ENABLED and self.last_used_p_gain != self.config.VISION_P_GAIN and self.last_used_p_gain > 0.0:
-                                gain_str += " (Fuzzy)"
-                            
-                            # Bungkus data penting
-                            extra_data = {
-                                "state": self.current_state,
-                                "wp_idx": self.current_waypoint_index,
-                                "wp_dist": f"{jarak_ke_wp:.1f}", # Jarak ke WP
-                                "nav_status": print_status,      # Status navigasi (VISION/TRANSIT/dll)
-                                "p_gain": gain_str,
-                                "box_dist": f"{box_distance:.2f}" if box_distance != float('inf') else "-",
-                                "dock_dist": f"{red_box_distance:.2f}" if red_box_distance != float('inf') else "-"
-                            }
-                            
-                            # Masukkan ke antrian (Tuple 3 item)
-                            self.redis_publish_data = (img_to_send, buoy_counts, extra_data)
-                
+                gain_str = f"{self.last_used_p_gain:.2f}"
+                if self.last_used_p_gain != self.config.VISION_P_GAIN and self.last_used_p_gain > 0.0:
+                    gain_str += " (Fuzzy)"
+                self._stream_frame(frame, print_status, buoy_counts, {
+                    "wp_idx": self.current_waypoint_index,
+                    "wp_dist": f"{jarak_ke_wp:.1f}",
+                    "p_gain": gain_str,
+                    "box_dist": f"{box_distance:.2f}" if box_distance != float('inf') else "-",
+                    "dock_dist": f"{red_box_distance:.2f}" if red_box_distance != float('inf') else "-",
+                })
+
                 current_pitch_deg = 0.0; current_roll_deg = 0.0
                 if self.last_attitude_msg:
                     current_pitch_deg = math.degrees(self.last_attitude_msg.pitch)
@@ -1011,20 +977,65 @@ class VisionOffboardNavigator:
 
         return target_yaw_angle_rad, print_status
 
+    def _mav_reconnect(self):
+        if time.time() - self.last_mav_retry < 5.0:
+            return
+        self.last_mav_retry = time.time()
+        print("Mencoba ulang koneksi PX4...")
+        port, baud = self.config.SERIAL_PORT, self.config.BAUD_RATE
+        link = getattr(self, 'mav_link', '') or ''
+        if '@' in link:
+            port, baud = link.split('@')[0], int(link.split('@')[1])
+        master, label = mav_mod.connect(port, baud, timeout_s=1.0)
+        if master is not None:
+            self.master = master
+            self.mav_link = label
+            mav_mod.request_streams(master)
+
     def _update_telemetry(self):
-        msg = self.master.recv_match(type=['ATTITUDE', 'GLOBAL_POSITION_INT', 'VFR_HUD', 'SYS_STATUS'], blocking=False)
+        if self.master is None:
+            self._mav_reconnect()
+            return
+        try:
+            msg = self.master.recv_match(blocking=False)
+        except Exception as e:
+            print(f"PERINGATAN: koneksi PX4 putus ({e}).")
+            self.master = None
+            return
         while msg:
             match msg.get_type():
+                case 'GPS_RAW_INT':
+                    self.gps_fix = msg.fix_type
+                    self.gps_sats = msg.satellites_visible
                 case 'GLOBAL_POSITION_INT':
-                    self.current_lat, self.current_lon = msg.lat / 1e7, msg.lon / 1e7
+                    if msg.lat != 0 and msg.lon != 0:
+                        self.current_lat, self.current_lon = msg.lat / 1e7, msg.lon / 1e7
                 case 'ATTITUDE':
                     self.current_yaw_rad = msg.yaw
                     self.last_attitude_msg = msg
                 case 'VFR_HUD':
                     self.current_groundspeed = msg.groundspeed
                 case 'SYS_STATUS':
-                    self.current_voltage = random.uniform(15.75, 15.8)
-            msg = self.master.recv_match(type=['ATTITUDE', 'GLOBAL_POSITION_INT', 'VFR_HUD', 'SYS_STATUS'], blocking=False)
+                    volt = msg.voltage_battery / 1000.0
+                    if 3.0 < volt < 60.0:   # abaikan nilai placeholder PX4
+                        self.current_voltage = volt
+                    if 0 <= msg.battery_remaining <= 100:
+                        self.current_battery_pct = float(msg.battery_remaining)
+                case 'BATTERY_STATUS':
+                    volts = [v for v in msg.voltages if v not in (0, 65535)]
+                    if volts and 3.0 < sum(volts) / 1000.0 < 60.0:
+                        self.current_voltage = sum(volts) / 1000.0
+                    if 0 <= msg.battery_remaining <= 100:
+                        self.current_battery_pct = float(msg.battery_remaining)
+                case 'HEARTBEAT':
+                    self.last_telem_time = time.time()
+            try:
+                msg = self.master.recv_match(blocking=False)
+            except Exception:
+                self.master = None
+                return
+        if self.last_attitude_msg is not None:
+            self.last_telem_time = time.time()
 
     def _detect_objects(self, frame, model_to_use, force_run=False):
         self.frame_counter += 1
@@ -1032,7 +1043,9 @@ class VisionOffboardNavigator:
         if model_to_use is None:
             self.last_detections = {}
             return {}
-        results = model_to_use(frame, verbose=False, imgsz=self.config.YOLO_INFERENCE_SIZE, half=self.config.YOLO_HALF_PRECISION, device=self.config.YOLO_DEVICE)
+        results = model_to_use(frame, verbose=False, imgsz=self.config.YOLO_INFERENCE_SIZE,
+                               half=self.config.YOLO_HALF_PRECISION, device=self.config.YOLO_DEVICE,
+                               conf=self.config.YOLO_CONF)
         detections = {}
         for r in results:
             for box in r.boxes:
@@ -1042,8 +1055,17 @@ class VisionOffboardNavigator:
                 xyxy_tensor = box.xyxy
                 if xyxy_tensor is None or len(xyxy_tensor) == 0: continue
                 x1, y1, x2, y2 = map(int, xyxy_tensor[0])
+                w, h = x2 - x1, y2 - y1
+                if w < 2 or h < 2: continue
+                # objek tertutup sebagian jadi lonjong/terpotong -> toleransi lebar
+                if not (self.config.BOX_ASPECT_MIN <= w / h <= self.config.BOX_ASPECT_MAX): continue
                 if cls not in detections: detections[cls] = []
-                detections[cls].append({'cx':(x1+x2)//2, 'cy':(y1+y2)//2, 'box':(x1,y1,x2,y2), 'area':(x2-x1)*(y2-y1)})
+                detections[cls].append({'cx':(x1+x2)//2, 'cy':(y1+y2)//2, 'box':(x1,y1,x2,y2), 'area':w*h})
+        # temporal hold: tahan deteksi terakhir beberapa frame saat objek tertutup sesaat
+        if not detections and self.last_detections and self._det_hold < self.config.DETECTION_HOLD_FRAMES:
+            self._det_hold += 1
+            return self.last_detections
+        self._det_hold = 0
         self.last_detections = detections
         return detections
 
@@ -1056,30 +1078,15 @@ class VisionOffboardNavigator:
         return best_box
 
     def _get_distance_to_box(self, box, bwm, flp):
-        try:
-            if not isinstance(box, dict) or 'box' not in box: return float('inf')
-            pixel_width = box['box'][2] - box['box'][0]
-            if pixel_width < 1 or self.config.FOCAL_LENGTH_PX == 0: return float('inf')
-            distance_m = (bwm * flp) / pixel_width
-            return distance_m
-        except (ZeroDivisionError, TypeError, KeyError):
-            return float('inf')
-            
+        if not isinstance(box, dict) or 'box' not in box: return float('inf')
+        pixel_width = box['box'][2] - box['box'][0]
+        return rc.estimate_distance(pixel_width, bwm, flp)
+
     def _calculate_yaw_correction_box(self, best_box, distance_m):
         if not isinstance(best_box, dict) or 'cx' not in best_box: return 0.0
-        midpoint_x = best_box['cx']
-        error_px = midpoint_x - self.image_center_x
-        try:
-            if distance_m < 0.1 or self.config.FOCAL_LENGTH_PX == 0: return 0.0
-            error_m = (error_px * distance_m) / self.config.FOCAL_LENGTH_PX
-        except ZeroDivisionError: 
-            print("ERROR: FOCAL_LENGTH_PX di Config adalah 0.")
-            return 0.0
-        raw_correction_rad = math.atan2(error_m, distance_m)
-        self.last_used_p_gain = self.config.VISION_P_GAIN 
-        
-        scaled_correction_rad = raw_correction_rad * self.config.VISION_P_GAIN
-        return scaled_correction_rad
+        self.last_used_p_gain = self.config.VISION_P_GAIN
+        return rc.yaw_correction(best_box['cx'], self.image_center_x, distance_m,
+                                 self.config.FOCAL_LENGTH_PX) * self.config.VISION_P_GAIN
 
     def _take_photo(self, frame):
         if not self.config.SAVE_GREEN_BOX_PHOTO: return
@@ -1092,8 +1099,6 @@ class VisionOffboardNavigator:
             success = cv2.imwrite(filename_full, frame)
             if success:
                 print(f"--- Foto Box Hijau disimpan: {filename_full} ---")
-                # Trigger Upload di Thread terpisah
-                threading.Thread(target=self._upload_snapshot_to_server, args=(filename_full, filename_short), daemon=True).start()
             else:
                 print(f"Gagal menyimpan foto ke {filename_full}")
         except Exception as e:
@@ -1136,7 +1141,6 @@ class VisionOffboardNavigator:
             success = cv2.imwrite(filename_full, frame)
             if success:
                 print(f"--- Foto Waypoint disimpan: {filename_full} ---")
-                threading.Thread(target=self._upload_snapshot_to_server, args=(filename_full, filename_short), daemon=True).start()
         except Exception as e:
             print(f"ERROR saat akses kamera foto: {e}")
             if cap and cap.isOpened(): cap.release()
@@ -1153,7 +1157,7 @@ class VisionOffboardNavigator:
         FOCAL_LENGTH_PX = self.config.FOCAL_LENGTH_PX
         GATE_WIDTH_METERS = self.config.GATE_WIDTH_METERS
         AREA_SIMILARITY_RATIO_THRESHOLD = self.config.GATE_AREA_SIMILARITY_RATIO
-        vertical_alignment_threshold = 75 
+        vertical_alignment_threshold = self.config.GATE_VERTICAL_TOL_PX
         plausible_pairs = [] 
 
         for r_ball in red_balls:
@@ -1188,95 +1192,182 @@ class VisionOffboardNavigator:
     def _calculate_yaw_correction_gate(self, best_gate, distance_m):
         if not isinstance(best_gate, (list, tuple)) or len(best_gate) != 2: return 0.0
         r_ball, g_ball = best_gate
-        if not isinstance(r_ball, dict) or not isinstance(g_ball, dict) or 'cx' not in r_ball or 'cx' not in g_ball: return 0.0
-            
+        if 'cx' not in r_ball or 'cx' not in g_ball: return 0.0
         midpoint_x = (r_ball['cx'] + g_ball['cx']) / 2.0
         error_px = midpoint_x - self.image_center_x
-        
-        try:
-            if distance_m < 0.1 or self.config.FOCAL_LENGTH_PX == 0: return 0.0
-            error_m = (error_px * distance_m) / self.config.FOCAL_LENGTH_PX
-        except ZeroDivisionError: 
-            print("ERROR: FOCAL_LENGTH_PX di Config adalah 0.")
-            return 0.0 
-            
-        raw_correction_rad = math.atan2(error_m, distance_m)
-        dynamic_p_gain = self.config.VISION_P_GAIN
-        
-        if FUZZY_ENABLED and self.gate_controller is not None:
-            try:
-                input_distance = min(max(distance_m, 0.0), 2.0)
-                self.gate_controller.input['Jarak'] = input_distance
-                self.gate_controller.input['Error'] = abs(error_px) 
-                self.gate_controller.compute()
-                dynamic_p_gain = self.gate_controller.output['P_GAIN']
-            except Exception as e:
-                print(f"PERINGATAN: Gagal menghitung Fuzzy Gate. Menggunakan P-Gain statis. Error: {e}")
-                dynamic_p_gain = self.config.VISION_P_GAIN
-        
-        self.last_used_p_gain = dynamic_p_gain
-        scaled_correction_rad = raw_correction_rad * dynamic_p_gain
-        return scaled_correction_rad
+
+        gain = rc.gate_p_gain(min(max(distance_m, 0.0), 2.0), abs(error_px))
+        self.last_used_p_gain = gain
+        return rc.yaw_correction(midpoint_x, self.image_center_x, distance_m,
+                                 self.config.FOCAL_LENGTH_PX) * gain
 
     def _calculate_yaw_correction_blue_box(self, best_box, distance_m):
         if not isinstance(best_box, dict) or 'cx' not in best_box: return 0.0
-        box_center_x_px = best_box['cx']
-        try:
-            if distance_m < 0.1 or self.config.FOCAL_LENGTH_PX == 0: return 0.0
-            offset_in_pixels = (self.config.BLUE_BOX_LATERAL_OFFSET_M * self.config.FOCAL_LENGTH_PX) / distance_m
-            target_x_in_frame = box_center_x_px + offset_in_pixels
-            error_px = target_x_in_frame - self.image_center_x
-            error_m = (error_px * distance_m) / self.config.FOCAL_LENGTH_PX
-        except ZeroDivisionError: 
-            print("ERROR: FOCAL_LENGTH_PX di Config adalah 0.")
-            return 0.0
-        
-        raw_correction_rad = math.atan2(error_m, distance_m)
+        if distance_m < 0.1 or self.config.FOCAL_LENGTH_PX == 0: return 0.0
+        offset_px = (self.config.BLUE_BOX_LATERAL_OFFSET_M * self.config.FOCAL_LENGTH_PX) / distance_m
+        target_x = best_box['cx'] + offset_px
         self.last_used_p_gain = self.config.VISION_P_GAIN
-        scaled_correction_rad = raw_correction_rad * self.config.VISION_P_GAIN
-
-        return scaled_correction_rad
+        return rc.yaw_correction(target_x, self.image_center_x, distance_m,
+                                 self.config.FOCAL_LENGTH_PX) * self.config.VISION_P_GAIN
 
     def _calculate_yaw_correction_red_box(self, best_box, distance_m):
         if not isinstance(best_box, dict) or 'cx' not in best_box: return 0.0
-            
-        midpoint_x = best_box['cx']
-        error_px = midpoint_x - self.image_center_x
-        
-        try:
-            if distance_m < 0.1 or self.config.FOCAL_LENGTH_PX == 0: return 0.0
-            error_m = (error_px * distance_m) / self.config.FOCAL_LENGTH_PX
-        except ZeroDivisionError: 
-            print("ERROR: FOCAL_LENGTH_PX di Config adalah 0.")
-            return 0.0
-            
-        raw_correction_rad = math.atan2(error_m, distance_m)
-        dynamic_p_gain = self.config.VISION_P_GAIN
-        
-        if FUZZY_ENABLED and self.docking_controller is not None:
+        error_px = best_box['cx'] - self.image_center_x
+
+        gain = rc.docking_p_gain(min(max(distance_m, 0.0), 10.0), abs(error_px))
+        self.last_used_p_gain = gain
+        return rc.yaw_correction(best_box['cx'], self.image_center_x, distance_m,
+                                 self.config.FOCAL_LENGTH_PX) * gain
+
+    def _open_secondary(self):
+        """Buka kamera ke-2 (index sekunder, fallback auto-detect selain index utama)."""
+        self._cap2_retry = time.time()
+        if self.cap2 is not None:
             try:
-                input_distance = min(max(distance_m, 0.0), 10.0)
-                
-                self.docking_controller.input['Jarak'] = input_distance
-                self.docking_controller.input['Error'] = abs(error_px) 
-                self.docking_controller.compute()
+                self.cap2.release()
+            except Exception:
+                pass
+            self.cap2 = None
+        self.cap2, self.secondary_index = cam_mod.open_camera(
+            self.config.SECONDARY_CAMERA_INDEX, self.config.FRAME_WIDTH,
+            self.config.FRAME_HEIGHT, self.config.CAMERA_FPS, exclude=self.camera_index)
+        if self.cap2 is None:
+            print("PERINGATAN: kamera ke-2 (blue box) tidak ada. Panel atas dibiarkan hitam.")
 
-                dynamic_p_gain = self.docking_controller.output['P_GAIN']
-                
-            except Exception as e:
-                print(f"PERINGATAN: Gagal menghitung Fuzzy Docking. Menggunakan P-Gain statis. Error: {e}")
-                dynamic_p_gain = self.config.VISION_P_GAIN
-        
-        self.last_used_p_gain = dynamic_p_gain
+    def _update_secondary(self):
+        """Baca kamera ke-2 + deteksi box biru untuk panduan docking."""
+        if self.cap2 is None:
+            if time.time() - self._cap2_retry > 30.0:
+                self._open_secondary()
+            return
+        ok, frame = self.cap2.read()
+        if not ok or frame is None:
+            return
+        self.secondary_frame = cv2.resize(
+            frame, (self.processing_width, self.processing_height))
+        if self.blue_box_model is not None:
+            dets = {}
+            results = self.blue_box_model(
+                self.secondary_frame, verbose=False, imgsz=self.config.YOLO_INFERENCE_SIZE,
+                half=self.config.YOLO_HALF_PRECISION, device=self.config.YOLO_DEVICE,
+                conf=self.config.YOLO_CONF)
+            for r in results:
+                for box in r.boxes:
+                    x1, y1, x2, y2 = map(int, box.xyxy[0])
+                    w, h = x2 - x1, y2 - y1
+                    if w < 2 or h < 2: continue
+                    if not (self.config.BOX_ASPECT_MIN <= w / h <= self.config.BOX_ASPECT_MAX): continue
+                    cls = int(box.cls[0])
+                    dets.setdefault(cls, []).append(
+                        {'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
+                         'box': (x1, y1, x2, y2), 'area': w * h})
+            self.last_blue_dets = dets.get(self.config.BLUE_BOX_CLASS_ID, [])
 
-        scaled_correction_rad = raw_correction_rad * dynamic_p_gain 
-        return scaled_correction_rad
+    def _secondary_view(self):
+        """Isi area hitam (ROI atas) dengan kamera docking, dipotong bagian bawahnya."""
+        if self.secondary_frame is None:
+            return None
+        band = int(self.roi_top_y_cutoff)
+        if band < 20:
+            return None
+        top = self.secondary_frame.copy()
+        cx_img = int(self.image_center_x)
+        cv2.putText(top, "CAM2 - BLUE BOX DOCKING", (10, 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 200, 0), 1)
+        if not self.last_blue_dets:
+            cv2.putText(top, "no blue box", (10, 48),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (120, 120, 120), 1)
+            return top[:band, :]
+        best = max(self.last_blue_dets, key=lambda b: b['area'])
+        for det in self.last_blue_dets:
+            x1, y1, x2, y2 = det['box']
+            cv2.rectangle(top, (x1, y1), (x2, y2), (255, 128, 0), 2)
+        cx, cy = int(best['cx']), int(best['cy'])
+        cv2.drawMarker(top, (cx, cy), (0, 0, 255), cv2.MARKER_CROSS, 16, 2)
+        cv2.circle(top, (cx, cy), 4, (0, 0, 255), -1)
+        cv2.putText(top, f"offset X = {cx - cx_img:+d} px", (10, 48),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 128, 0), 2)
+        # potong bawah agar tinggi pas dengan area hitam kamera utama
+        return top[:band, :]
+
+    def _gate_pair(self):
+        """Pasangan buoy merah+hijau terdekat (pintu gate)."""
+        dets = self.last_detections or {}
+        reds = [b for b in dets.get(self.config.RED_BALL_CLASS_ID, []) if b.get('area', 0) >= 20]
+        greens = [b for b in dets.get(self.config.GREEN_BALL_CLASS_ID, []) if b.get('area', 0) >= 20]
+        best = None
+        for r in reds:
+            for g in greens:
+                gap = abs(r['cx'] - g['cx'])
+                if gap < 20: continue
+                if best is None or gap < best[0]: best = (gap, r, g)
+        return (best[1], best[2]) if best else None
+
+    def _draw_detections(self, frame):
+        """Kotak + titik tengah tiap deteksi + garis tengah antar buoy gate."""
+        if frame is None: return
+        cx_img = int(self.image_center_x)
+
+        pair = self._gate_pair()
+        for cls_id, items in (self.last_detections or {}).items():
+            for det in items:
+                if det.get('area', 0) < 20: continue
+                is_red = cls_id == self.config.RED_BALL_CLASS_ID
+                is_green = cls_id == self.config.GREEN_BALL_CLASS_ID
+                color = (0, 0, 255) if is_red else (0, 255, 0) if is_green else (0, 200, 255)
+                x1, y1, x2, y2 = det['box']
+                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+                cv2.drawMarker(frame, (int(det['cx']), int(det['cy'])), color, cv2.MARKER_CROSS, 12, 2)
+                cv2.putText(frame, f"c{cls_id} {int(det['area'])}px",
+                            (x1, max(12, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+
+        if pair:
+            r, g = pair
+            rx, ry = int(r['cx']), int(r['cy'])
+            gx, gy = int(g['cx']), int(g['cy'])
+            mid_x, mid_y = (rx + gx) // 2, (ry + gy) // 2
+            cv2.line(frame, (rx, ry), (gx, gy), (0, 255, 255), 2)
+            cv2.circle(frame, (mid_x, mid_y), 6, (0, 255, 255), -1)
+            cv2.putText(frame, f"gate center x={mid_x} err={mid_x - cx_img:+.0f}px",
+                        (10, self.processing_height - 12), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5, (0, 255, 255), 1)
+
+    def _stream_frame(self, frame, status="N/A", counts=None, extra=None):
+        if frame is None or not self.redis_client: return
+        # batasi laju kirim (hemat CPU, cegah backlog yang bikin ngelag)
+        now = time.time()
+        if now - self._last_stream_t < 1.0 / max(1.0, self.config.VIDEO_HZ): return
+        self._last_stream_t = now
+        top = self._secondary_view()
+        if top is not None and frame.shape[0] >= top.shape[0]:
+            band = top.shape[0]
+            if top.shape[1] != frame.shape[1]:
+                top = cv2.resize(top, (frame.shape[1], band))
+            frame[0:band, :] = top
+        self._draw_detections(frame)
+        info = {"nav_status": status, "state": self.current_state,
+                "camera": getattr(self, 'camera_index', None)}
+        pair = self._gate_pair()
+        if pair:
+            info["gate_error"] = int((pair[0]['cx'] + pair[1]['cx']) / 2.0 - self.image_center_x)
+        info["blue_box"] = len(self.last_blue_dets)
+        if self.last_blue_dets:
+            best_blue = max(self.last_blue_dets, key=lambda b: b['area'])
+            info["blue_offset"] = int(best_blue['cx'] - self.image_center_x)
+        if extra: info.update(extra)
+        if counts is None:
+            counts = {"red": len((self.last_detections or {}).get(self.config.RED_BALL_CLASS_ID, [])),
+                      "green": len((self.last_detections or {}).get(self.config.GREEN_BALL_CLASS_ID, []))}
+        with self.redis_frame_lock:
+            if self.redis_publish_data is not None: return
+            self.redis_publish_data = (frame.copy(), counts, info)
 
     def _visualize(self, frame, detections, best_gate, best_box, best_red_box, jarak_ke_wp, box_distance, red_box_distance, print_status="N/A"):
-        cv2.putText(frame, f"STATE: {self.current_state}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        y0 = max(30, int(self.roi_top_y_cutoff) + 26)
+        cv2.putText(frame, f"STATE: {self.current_state}", (10, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
         wp_text = f"Next WP: #{self.current_waypoint_index} ({jarak_ke_wp:.1f} m)"
         if not self.waypoints or self.current_waypoint_index >= len(self.waypoints): wp_text = "MISSION COMPLETE"
-        cv2.putText(frame, wp_text, (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        cv2.putText(frame, wp_text, (10, y0 + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
         
         status_color = (0, 255, 0)
         if print_status.startswith("VISION"):
@@ -1293,13 +1384,13 @@ class VisionOffboardNavigator:
             nav_text = "MISSION_TASK"
             status_color = (0, 255, 255)
 
-        cv2.putText(frame, f"NAV: {nav_text}", (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.7, status_color, 2)
+        cv2.putText(frame, f"NAV: {nav_text}", (10, y0 + 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, status_color, 2)
 
         gain_text = f"P-Gain: {self.last_used_p_gain:.2f}"
         gain_color = (0, 255, 0) if self.last_used_p_gain > 0.0 else (100, 100, 100)
-        if FUZZY_ENABLED and self.last_used_p_gain != self.config.VISION_P_GAIN and self.last_used_p_gain > 0.0: gain_text += " (Fuzzy)"
+        if self.last_used_p_gain != self.config.VISION_P_GAIN and self.last_used_p_gain > 0.0: gain_text += " (Fuzzy)"
         
-        cv2.putText(frame, gain_text, (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, gain_color, 2)
+        cv2.putText(frame, gain_text, (10, y0 + 84), cv2.FONT_HERSHEY_SIMPLEX, 0.7, gain_color, 2)
 
         min_area = self.config.MIN_BUOY_AREA_PX
         buoy_counts = { "red": 0, "green": 0 } 
@@ -1340,7 +1431,6 @@ class VisionOffboardNavigator:
                     offset_in_pixels = (self.config.BLUE_BOX_LATERAL_OFFSET_M * self.config.FOCAL_LENGTH_PX) / blue_box_distance
                     target_x_in_frame = int(midpoint_x + offset_in_pixels)
                     cv2.drawMarker(frame, (target_x_in_frame, midpoint_y), (0, 0, 255), cv2.MARKER_CROSS, 20, 3)
-                    cv2.line(frame, (int(self.image_center_x), self.processing_height), (target_x_in_frame, midpoint_y), (0, 0, 255), 2)
                     cv2.putText(frame, f"BOX BLUE: {blue_box_distance:.2f} m", (midpoint_x + 10, midpoint_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 128, 0), 2)
 
         elif self.current_state.startswith("APPROACH_RED_BOX") or self.current_state == "RED_BOX_DOCKED":
@@ -1361,24 +1451,6 @@ class VisionOffboardNavigator:
         #             img_to_send = frame if self.stream_display_mode == "processed" else frame_raw
         #             self.redis_publish_data = (img_to_send, buoy_counts)
         return buoy_counts
-
-    def _upload_snapshot_to_server(self, file_path, filename):
-        if not os.path.exists(file_path):
-            print(f"UPLOAD GAGAL: File tidak ditemukan di {file_path}")
-            return
-        print(f"Meng-upload {filename} ke {self.config.SERVER_UPLOAD_URL}...")
-        try:
-            with open(file_path, 'rb') as f:
-                files_payload = {'file': (filename, f, 'image/jpeg')}
-                response = requests.post(self.config.SERVER_UPLOAD_URL, files=files_payload, timeout=10)
-                if response.status_code == 200:
-                    print(f"UPLOAD SUKSES: {filename} (Server merespon: {response.text})")
-                else:
-                    print(f"UPLOAD GAGAL: Server merespon {response.status_code} - {response.text}")
-        except requests.exceptions.RequestException as e:
-            print(f"UPLOAD ERROR: Koneksi ke server gagal: {e}")
-        except Exception as e:
-            print(f"UPLOAD ERROR: Terjadi error: {e}")
 
     def _start_video_recording(self):
         if not self.config.ENABLE_SESSION_RECORDING:
@@ -1457,6 +1529,12 @@ class VisionOffboardNavigator:
                 self.master.close()
             except Exception as e:
                 print(f"Error closing MAVLink connection: {e}")
+        if getattr(self, 'cap2', None) is not None:
+            try:
+                self.cap2.release()
+            except Exception:
+                pass
+            self.cap2 = None
         if hasattr(self, 'cap') and self.cap and self.cap.isOpened():
             self.cap.release()
             print("Kamera utama dilepaskan.")
@@ -1469,56 +1547,21 @@ class VisionOffboardNavigator:
         print("Selesai.")
 
     def _normalize_angle(self, angle_rad):
-        while angle_rad > math.pi: angle_rad -= 2 * math.pi
-        while angle_rad < -math.pi: angle_rad += 2 * math.pi
-        return angle_rad
+        return rc.normalize_angle(angle_rad)
 
     def _get_distance_and_bearing(self, lat1, lon1, lat2, lon2):
-        R = 6371000
-        try:
-            if None in [lat1, lon1, lat2, lon2]:
-                return float('inf'), 0.0
-            lat1_rad, lon1_rad = math.radians(lat1), math.radians(lon1)
-            lat2_rad, lon2_rad = math.radians(lat2), math.radians(lon2)
-        except TypeError:
-            print(f"Error: Invalid lat/lon input ({lat1}, {lon1}, {lat2}, {lon2}) for distance calculation.")
+        if None in (lat1, lon1, lat2, lon2):
             return float('inf'), 0.0
-        dLon = lon2_rad - lon1_rad
-        y = math.sin(dLon) * math.cos(lat2_rad)
-        x = math.cos(lat1_rad) * math.sin(lat2_rad) - math.sin(lat1_rad) * math.cos(lat2_rad) * math.cos(dLon)
-        bearing = math.atan2(y, x)
-        dLat = lat2_rad - lat1_rad
-        a = math.sin(dLat / 2)**2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dLon / 2)**2
-        if a < 0: a = 0;
-        if a > 1: a = 1
         try:
-            c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-        except ValueError:
-            c = math.pi
-        distance = R * c
-        return distance, bearing
-        
+            return rc.distance_bearing(lat1, lon1, lat2, lon2)
+        except (TypeError, ValueError):
+            print(f"Error: Invalid lat/lon ({lat1}, {lon1}, {lat2}, {lon2})")
+            return float('inf'), 0.0
+
     def _get_cross_track_distance(self, lat_p, lon_p, lat_wp1, lon_wp1, lat_wp2, lon_wp2):
-        # (Fungsi _get_cross_track_distance tidak berubah)
-        R = 6371000 
-        try:
-            if None in [lat_p, lon_p, lat_wp1, lon_wp1, lat_wp2, lon_wp2]:
-                return 0.0
-            dist_1p, bearing_1p = self._get_distance_and_bearing(lat_wp1, lon_wp1, lat_p, lon_p)
-            _, bearing_12 = self._get_distance_and_bearing(lat_wp1, lon_wp1, lat_wp2, lon_wp2)
-            if dist_1p == float('inf'):
-                return 0.0
-            if dist_1p == 0 or R == 0: return 0.0
-            term = (dist_1p / R)
-            if abs(term) > math.pi: term = math.copysign(math.pi, term) 
-            sin_term = math.sin(term) * math.sin(bearing_1p - bearing_12)
-            sin_term = max(-1.0, min(1.0, sin_term))
-            xtd_rad = math.asin(sin_term)
-            xtd_meters = xtd_rad * R
-            return xtd_meters
-        except (ValueError, ZeroDivisionError, TypeError) as e:
-            print(f"Error calculating cross-track distance: {e}")
+        if None in (lat_p, lon_p, lat_wp1, lon_wp1, lat_wp2, lon_wp2):
             return 0.0
+        return rc.cross_track_distance(lat_p, lon_p, lat_wp1, lon_wp1, lat_wp2, lon_wp2)
 
     def _yaw_to_quaternion(self, yaw_rad):
         # (Fungsi _yaw_to_quaternion tidak berubah)
@@ -1535,17 +1578,25 @@ class VisionOffboardNavigator:
         return [w, x, y, z]
 
     def _publish_telemetry(self):
-        if self.current_lat is None or self.current_yaw_rad is None: return
+        now = time.time()
+        if now - getattr(self, '_last_telemetry_t', 0.0) < 0.2:
+            return
+        self._last_telemetry_t = now
         current_roll = 0.0; current_pitch = 0.0
         if self.last_attitude_msg:
             current_roll = self.last_attitude_msg.roll
             current_pitch = self.last_attitude_msg.pitch
         try:
             telemetry_data = {
-                "roll": current_roll, "pitch": current_pitch, "yaw": self.current_yaw_rad,
-                "lat": self.current_lat, "lon": self.current_lon,
-                "groundspeed": self.current_groundspeed, "heading": math.degrees(self.current_yaw_rad),
-                "voltage": self.current_voltage if hasattr(self, 'current_voltage') else random.uniform(14.6, 16),
+                "roll": current_roll, "pitch": current_pitch, "yaw": self.current_yaw_rad or 0.0,
+                "lat": self.current_lat or 0.0, "lon": self.current_lon or 0.0,
+                "groundspeed": self.current_groundspeed, "heading": math.degrees(self.current_yaw_rad or 0.0),
+                "voltage": self.current_voltage or 0.0,
+                "battery_pct": self.current_battery_pct,
+                "camera": getattr(self, 'camera_index', None),
+                "mavlink": getattr(self, 'mav_link', '-'),
+                "gps_fix": getattr(self, 'gps_fix', None),
+                "gps_sats": getattr(self, 'gps_sats', None),
                 "nuc_signal": self.current_nuc_signal_ms,
                 "target_wp_idx": self.current_waypoint_index,
                 "state": self.current_state

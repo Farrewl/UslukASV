@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASV Dashboard</title>
+<style>
+  :root{--bg:#111217;--panel:#181b1f;--line:#26282d;--fg:#d8d9da;--dim:#8e8e8e;
+        --blue:#3274d9;--green:#73bf69;--orange:#ff9830;--red:#f2495c}
+  *{box-sizing:border-box}
+  html,body{height:100%;overflow:hidden}
+  body{margin:0;font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+       background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
+  header{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:8px 14px;
+         background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{margin:0;font-size:14px;font-weight:600;letter-spacing:.2px}
+  header .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:1px 6px}
+  #dot{width:8px;height:8px;border-radius:50%;background:var(--red)}
+  #dot.on{background:var(--green);box-shadow:0 0 8px var(--green)}
+  #url{margin-left:auto;font-size:11px;color:var(--dim);max-width:40vw;overflow:hidden;
+       text-overflow:ellipsis;white-space:nowrap}
+  main{flex:1 1 auto;min-height:0;display:flex;gap:10px;padding:10px;overflow:hidden}
+  .video{flex:1 1 auto;min-width:0;min-height:0;background:#000;border:1px solid var(--line);
+         border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .video img{max-width:100%;max-height:100%;width:auto;height:auto;display:block;object-fit:contain}
+  .video .empty{color:var(--dim)}
+  aside{flex:0 0 290px;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;min-height:0}
+  .panel h2{margin:0 0 8px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);font-weight:600}
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tile{background:#111217;border:1px solid var(--line);border-radius:4px;padding:7px 9px;min-width:0}
+  .tile .k{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);
+           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tile .v{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px;
+           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tile .v.small{font-size:13px;font-weight:500}
+  .g{color:var(--green)}.o{color:var(--orange)}.r{color:var(--red)}.b{color:var(--blue)}
+  .kv{display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-size:12px;
+      border-bottom:1px solid var(--line)}
+  .kv:last-child{border-bottom:0}
+  .kv span{color:var(--dim);white-space:nowrap}
+  .kv b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;
+        overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #nc{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+      background:rgba(17,18,23,.96);z-index:10}
+  #nc .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;
+            padding:22px;width:min(400px,90vw);text-align:center}
+  #nc h2{margin:0 0 6px;font-size:15px;font-weight:600}
+  #nc p{margin:0 0 12px;color:var(--dim);font-size:12px}
+  #nc input{width:100%;padding:8px 9px;border-radius:4px;border:1px solid var(--line);
+            background:#111217;color:var(--fg);font-size:12px}
+  #nc button{margin-top:9px;width:100%;padding:8px;border:0;border-radius:4px;
+             background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+  #nc small{display:block;margin-top:9px;color:var(--dim);font-size:11px;min-height:13px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <span id="dot"></span>
+  <h1>ASV</h1>
+  <span class="tag" id="link">offline</span>
+  <span id="url">-</span>
+</header>
+
+<div id="nc">
+  <div class="card">
+    <h2>Not connected…</h2>
+    <p>Masukkan alamat WebSocket ASV lalu hubungkan.</p>
+    <input id="wsurl" placeholder="wss://nama-tunnel.example/ws" autocomplete="off" spellcheck="false">
+    <button id="btn">Connect</button>
+    <small id="ncerr"></small>
+  </div>
+</div>
+
+<main>
+  <section class="video" id="vwrap">
+    <span class="empty" id="vempty">menunggu frame…</span>
+    <img id="v" alt="stream" hidden>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2>Mission</h2>
+      <div class="tiles">
+        <div class="tile"><div class="k">State</div><div class="v small b" id="t-state">-</div></div>
+        <div class="tile"><div class="k">Waypoint</div><div class="v small" id="t-wp">-</div></div>
+        <div class="tile"><div class="k">Gate err</div><div class="v" id="t-gate">-</div></div>
+        <div class="tile"><div class="k">Dock err</div><div class="v" id="t-dock">-</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Vehicle</h2>
+      <div class="tiles">
+        <div class="tile"><div class="k">Voltage</div><div class="v" id="t-volt">-</div></div>
+        <div class="tile"><div class="k">Battery</div><div class="v" id="t-batt">-</div></div>
+        <div class="tile"><div class="k">GPS</div><div class="v small" id="t-gps">-</div></div>
+        <div class="tile"><div class="k">Speed</div><div class="v small" id="t-spd">-</div></div>
+      </div>
+      <div class="kv"><span>heading</span><b id="t-hdg">-</b></div>
+      <div class="kv"><span>buoy</span><b id="t-buoy">-</b></div>
+      <div class="kv"><span>link</span><b id="t-mav">-</b></div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const defaultUrl = qs.get("ws") || localStorage.getItem("asv_ws") ||
+  (location.protocol === "https:" ? "wss://" + location.hostname + "/ws" : "ws://" + location.hostname + ":8765");
+$("wsurl").value = defaultUrl;
+
+let ws = null, retry = null;
+
+function setConnected(on, text) {
+  $("dot").classList.toggle("on", on);
+  $("link").textContent = on ? "online" : "offline";
+  $("url").textContent = on ? (ws && ws.url) : "-";
+  $("nc").hidden = on;
+  if (!on) {
+    $("ncerr").textContent = text || "";
+    $("v").hidden = true;
+    $("vempty").hidden = false;
+  }
+}
+
+const set = (id, value, cls) => {
+  const el = $(id);
+  el.textContent = value;
+  if (cls !== undefined) el.className = el.className.split(" ")[0] + (cls ? " " + cls : "");
+};
+
+const tone = (v) => (v > 40 ? "r" : v > 20 ? "o" : "g");
+
+function connect(url) {
+  clearTimeout(retry);
+  try { ws && ws.close(); } catch (e) {}
+  setConnected(false, "menghubungkan…");
+  ws = new WebSocket(url);
+  ws.onopen = () => { localStorage.setItem("asv_ws", url); setConnected(true); };
+  ws.onclose = () => { setConnected(false, "koneksi terputus, mencoba lagi…"); retry = setTimeout(() => connect(url), 2000); };
+  ws.onerror = () => setConnected(false, "gagal terhubung ke " + url);
+  ws.onmessage = (ev) => {
+    let d;
+    try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (d.type === "vision_update") {
+      if (d.frame_base64) {
+        $("v").src = "data:image/jpeg;base64," + d.frame_base64;
+        $("v").hidden = false;
+        $("vempty").hidden = true;
+      }
+      const c = d.buoy_counts || {}, i = d.info || {};
+      set("t-state", i.state || "-");
+      set("t-wp", i.wp_idx == null ? "-" : "#" + i.wp_idx + " · " + i.wp_dist + "m");
+      const ge = i.gate_error;
+      set("t-gate", ge == null ? "-" : (ge > 0 ? "+" : "") + ge + "px", ge == null ? "" : tone(Math.abs(ge)));
+      const bo = i.blue_offset;
+      set("t-dock", bo == null ? "-" : (bo > 0 ? "+" : "") + bo + "px", bo == null ? "" : tone(Math.abs(bo)));
+      set("t-buoy", (c.red || 0) + " merah / " + (c.green || 0) + " hijau");
+    }
+    if (d.type === "telemetry") {
+      const x = d.data || {};
+      set("t-volt", x.voltage ? x.voltage.toFixed(1) + "V" : "-", x.voltage ? "" : "r");
+      set("t-batt", x.battery_pct == null ? "-" : x.battery_pct.toFixed(0) + "%",
+          x.battery_pct == null ? "" : x.battery_pct < 20 ? "r" : x.battery_pct < 40 ? "o" : "g");
+      set("t-gps", x.gps_fix == null ? "-" : x.gps_fix + " · " + (x.gps_sats || 0) + "sat");
+      set("t-spd", x.groundspeed == null ? "-" : x.groundspeed.toFixed(1) + " m/s");
+      set("t-hdg", x.heading == null ? "-" : x.heading.toFixed(0) + "°");
+      set("t-mav", x.mavlink || "-", x.mavlink && x.mavlink !== "-" ? "g" : "r");
+    }
+  };
+}
+
+$("btn").onclick = () => connect($("wsurl").value.trim());
+$("wsurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn").click(); });
+
+connect(defaultUrl);
+</script>
+</body>
+</html>

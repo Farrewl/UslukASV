@@ -1,7 +1,10 @@
 import os, json
 cur_dir = os.path.dirname(os.path.abspath(__file__))
-TUNING_FILE = cur_dir + "/config/tuning_params.json"
-WEIGHTS_DIR = cur_dir + "/weights/"
+root_dir = os.path.dirname(cur_dir)
+TUNING_FILE = cur_dir + "/tuning_params.json"
+PLAN_FILE = cur_dir + "/plan.csv"
+MODELS_DIR = root_dir + "/models/"
+CAPTURES_DIR = root_dir + "/captures/"
 
 class Config:
     def __init__(self):
@@ -14,34 +17,33 @@ class Config:
             except Exception as e:
                 print(f"PERINGATAN: Gagal membaca {TUNING_FILE}. Menggunakan nilai default. Error: {e}")
         
-        self.MODEL_PATH = WEIGHTS_DIR + 'buoy.pt'    
+        self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
         self.CAMERA_INDEX = 0
-        self.WAYPOINT_PHOTO_DIR = "waypoint_captures"
-        self.FRAME_WIDTH = 1280
-        self.FRAME_HEIGHT = 720
-        self.SERIAL_PORT = 'COM8' 
-        self.BAUD_RATE = 57600
+        self.WAYPOINT_PHOTO_DIR = CAPTURES_DIR
+        self.FRAME_WIDTH = 640
+        self.FRAME_HEIGHT = 480
+        self.CAMERA_FPS = 30
+        self.CAMERA_MIRROR = True  # kamera DI-mirror (flip horizontal)
+        self.VIDEO_HZ = 15
+        self.SERIAL_PORT = os.environ.get('ASV_MAVLINK', 'auto')
+        self.BAUD_RATE = int(os.environ.get('ASV_BAUD', '0')) or None  # None = auto 57600/115200/921600/460800
         self.OFFBOARD_STREAM_RATE_HZ = 30
         self.RED_BALL_CLASS_ID = 1
         self.GREEN_BALL_CLASS_ID = 0
 
-        self.BOX_MODEL_PATH = WEIGHTS_DIR + 'box_hijau.pt' 
+        self.BOX_MODEL_PATH = MODELS_DIR + 'box_hijau.onnx' 
         self.GREEN_BOX_CLASS_ID = 0
         self.PHOTO_BOX_LEGS = [6]
-        self.BLUE_BOX_MODEL_PATH = WEIGHTS_DIR + 'best_blue_dark.pt'
+        self.BLUE_BOX_MODEL_PATH = MODELS_DIR + 'blue_box.onnx'
         self.BLUE_BOX_CLASS_ID = 0
         self.BLUE_BOX_PHOTO_LEGS = [8]
         self.WAYPOINT_PHOTO_CAMERA_INDEX = 1
-        self.RED_DOCK_MODEL_PATH = WEIGHTS_DIR + 'best_red_new.pt'
+        self.RED_DOCK_MODEL_PATH = MODELS_DIR + 'red_box.onnx'
         self.RED_BOX_CLASS_ID = 0
         self.RED_BOX_NAV_AFTER_WP = 8
 
         self.ENABLE_SESSION_RECORDING = False
-        self.SESSION_VIDEO_DIR = "session_videos"
-        self.NGROK_HOST = "dashboardaterolas.app"
-        self.SERVER_UPLOAD_URL = f"https://{self.NGROK_HOST}/api/images/upload"
-        self.REDIS_HOST = "localhost"
-        self.REDIS_PORT = 6379
+        self.SESSION_VIDEO_DIR = CAPTURES_DIR
         self.TELEMETRY_CHANNEL = "asv_telemetry"
         self.VISION_CHANNEL = "asv_vision"
         self.MISSION_CHANNEL = "asv_mission"
@@ -100,17 +102,21 @@ class Config:
         # YOLO & Video
         self.YOLO_FRAME_SKIP = saved_params.get('YOLO_FRAME_SKIP', 1)
         self.YOLO_INFERENCE_SIZE = saved_params.get('YOLO_INFERENCE_SIZE', 320)
+        self.YOLO_CONF = saved_params.get('YOLO_CONF', 0.22)
+        # toleransi okulasi: objek tertutup sebagian jangan langsung hilang
+        self.DETECTION_HOLD_FRAMES = saved_params.get('DETECTION_HOLD_FRAMES', 8)
+        self.BOX_ASPECT_MIN = saved_params.get('BOX_ASPECT_MIN', 0.35)
+        self.BOX_ASPECT_MAX = saved_params.get('BOX_ASPECT_MAX', 2.5)
+        self.GATE_VERTICAL_TOL_PX = saved_params.get('GATE_VERTICAL_TOL_PX', 110)
+        self.SECONDARY_CAMERA_INDEX = saved_params.get('SECONDARY_CAMERA_INDEX', 1)
         self.SESSION_VIDEO_FPS = saved_params.get('SESSION_VIDEO_FPS', 10.0)
     
+    YOLO_INFERENCE_SIZE = 320
     YOLO_HALF_PRECISION = False   # CPU tidak mendukung half precision
     YOLO_DEVICE = 'cpu'           # Paksa jalan di CPU
     ENABLE_SESSION_RECORDING = False # Set ke False untuk NONAKTIF merekam video sesi
     SESSION_VIDEO_DIR = "session_videos"    # Folder baru untuk video
     SESSION_VIDEO_FPS = 10.0                # Simpan video pada 10 FPS (lebih tinggi akan boros disk)
-    NGROK_HOST = "dashboardaterolas.app" # Ambil dari web_gateway.txt
-    SERVER_UPLOAD_URL = f"https://{NGROK_HOST}/api/images/upload"
-    REDIS_HOST = "localhost"
-    REDIS_PORT = 6379
     TELEMETRY_CHANNEL = "asv_telemetry"
     VISION_CHANNEL = "asv_vision"
     MISSION_CHANNEL = "asv_mission"
