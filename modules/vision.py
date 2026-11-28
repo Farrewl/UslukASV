@@ -58,6 +58,8 @@ class OnnxYOLO:
                         p = cand
                         break
         self.net = cv2.dnn.readNetFromONNX(p)
+        self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+        self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 
     def to(self, device):
         return self
@@ -69,11 +71,18 @@ class OnnxYOLO:
         blob = cv2.dnn.blobFromImage(lb, 1.0 / 255.0, (lb.shape[1], lb.shape[0]), swapRB=True, crop=False)
         self.net.setInput(blob)
         out = self.net.forward()
-        arr = np.squeeze(out, axis=0).T
-        if arr.shape[1] < 5:
-            arr = np.squeeze(out, axis=0)
-            if arr.shape[0] < arr.shape[1]:
-                arr = arr.T
+
+        arr = np.squeeze(np.asarray(out))
+        if arr.ndim == 1:
+            return [_Result([])]
+        # bentuk ONNX bisa [1, N, 6] atau [1, 6, N]; normalisasi ke (N, 6+)
+        if arr.shape[0] < arr.shape[1] and arr.shape[1] >= 6 and arr.shape[0] < 6:
+            arr = arr.T
+        elif arr.shape[0] == arr.shape[1] == 6:
+            arr = arr.T  # asumsi [6, N]
+        if arr.ndim != 2 or arr.shape[1] < 5:
+            return [_Result([])]
+
         boxes = arr[:, :4]
         scores_all = arr[:, 4:]
         if scores_all.shape[1] == 1:
@@ -82,21 +91,27 @@ class OnnxYOLO:
         else:
             cls_ids = np.argmax(scores_all, axis=1)
             confs = np.max(scores_all, axis=1)
-        xyxy, sc, cl = [], [], []
-        for i in np.where(confs >= float(conf))[0]:
-            cx, cy, w, h = boxes[i]
-            x1 = max(0, min(fw - 1, (cx - w / 2 - pad_x) / ratio))
-            y1 = max(0, min(fh - 1, (cy - h / 2 - pad_y) / ratio))
-            x2 = max(0, min(fw - 1, (cx + w / 2 - pad_x) / ratio))
-            y2 = max(0, min(fh - 1, (cy + h / 2 - pad_y) / ratio))
-            xyxy.append((x1, y1, x2, y2))
-            sc.append(float(confs[i]))
-            cl.append(int(cls_ids[i]))
-        if xyxy:
-            xywh = [[x1, y1, x2 - x1, y2 - y1] for x1, y1, x2, y2 in xyxy]
-            idx = cv2.dnn.NMSBoxes(xywh, sc, float(conf), 0.7)
+
+        kept_all = []
+        for c in np.unique(cls_ids):
+            mask = (confs >= float(conf)) & (cls_ids == c)
+            idxs = np.where(mask)[0]
+            if len(idxs) == 0:
+                continue
+            xyxy_c, sc_c, cl_c = [], [], []
+            for i in idxs:
+                cx, cy, w, h = boxes[i]
+                x1 = max(0, min(fw - 1, (cx - w / 2 - pad_x) / ratio))
+                y1 = max(0, min(fh - 1, (cy - h / 2 - pad_y) / ratio))
+                x2 = max(0, min(fw - 1, (cx + w / 2 - pad_x) / ratio))
+                y2 = max(0, min(fh - 1, (cy + h / 2 - pad_y) / ratio))
+                xyxy_c.append((x1, y1, x2, y2))
+                sc_c.append(float(confs[i]))
+                cl_c.append(int(cls_ids[i]))
+            # NMS per kelas: buoy merah & hijau berdekatan tidak saling hapus
+            xywh = [[x1, y1, x2 - x1, y2 - y1] for x1, y1, x2, y2 in xyxy_c]
+            idx = cv2.dnn.NMSBoxes(xywh, sc_c, float(conf), 0.7)
             if idx is not None and len(idx) > 0:
-                kept = [int(i) for i in np.array(idx).reshape(-1)]
-                items = [_Box(cl[i], xyxy[i], sc[i]) for i in kept]
-                return [_Result(items)]
-        return [_Result([])]
+                for j in np.array(idx).reshape(-1):
+                    kept_all.append(_Box(cl_c[int(j)], xyxy_c[int(j)], sc_c[int(j)]))
+        return [_Result(kept_all)]

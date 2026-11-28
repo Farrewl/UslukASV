@@ -23,10 +23,16 @@ class Config:
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
-        self.CAMERA_MIRROR = True  # kamera DI-mirror (flip horizontal)
+        self.CAMERA_MIRROR = True  # kamera TIDAK di-mirror (flip horizontal)
+        self.AUTONOMOUS_NAV = True  # True = navigasi otonom berbasis visual (tidak tergantung GPS/waypoint)
+        self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
         self.VIDEO_HZ = 15
         self.SERIAL_PORT = os.environ.get('ASV_MAVLINK', 'auto')
-        self.BAUD_RATE = int(os.environ.get('ASV_BAUD', '0')) or None  # None = auto 57600/115200/921600/460800
+        self.BAUD_RATE = int(os.environ.get('ASV_BAUD', '0')) or None  # None = auto 115200/57600/921600/460800
+        # MAVLink UDP Forwarding ke QGroundControl (tanpa MAVProxy)
+        self.GCS_FORWARD = os.environ.get('GCS_FORWARD', '0').lower() in ('1', 'true', 'yes')
+        self.GCS_IP = os.environ.get('GCS_IP', '127.0.0.1')
+        self.GCS_PORT = int(os.environ.get('GCS_PORT', '14550'))
         self.OFFBOARD_STREAM_RATE_HZ = 30
         self.RED_BALL_CLASS_ID = 1
         self.GREEN_BALL_CLASS_ID = 0
@@ -55,6 +61,13 @@ class Config:
         self.THRUST_VALUE = saved_params.get('THRUST_VALUE', 0.9)
         self.TRANSITION_DURATION_S = saved_params.get('TRANSITION_DURATION_S', 0.5)
         self.GEOFENCE_WIDTH_METERS = saved_params.get('GEOFENCE_WIDTH_METERS', 1.0)
+        self.ESTOP_RC_CHANNEL = saved_params.get('ESTOP_RC_CHANNEL', 0)
+        self.ESTOP_RC_THRESHOLD = saved_params.get('ESTOP_RC_THRESHOLD', 1500)
+        self.BATTERY_MIN_V = saved_params.get('BATTERY_MIN_V', 10.5)
+        self.BATTERY_MIN_PCT = saved_params.get('BATTERY_MIN_PCT', 20.0)
+        self.BATTERY_HOLD_S = saved_params.get('BATTERY_HOLD_S', 3.0)
+        self.SEARCH_TIMEOUT_S = saved_params.get('SEARCH_TIMEOUT_S', 30.0)
+        self.MAV_SOURCE_SYSTEM = int(os.environ.get('MAV_SOURCE_SYSTEM', '241'))
 
         # Vision Global
         self.FOCAL_LENGTH_PX = saved_params.get('FOCAL_LENGTH_PX', 400)
@@ -102,21 +115,13 @@ class Config:
         # YOLO & Video
         self.YOLO_FRAME_SKIP = saved_params.get('YOLO_FRAME_SKIP', 1)
         self.YOLO_INFERENCE_SIZE = saved_params.get('YOLO_INFERENCE_SIZE', 320)
-        self.YOLO_CONF = saved_params.get('YOLO_CONF', 0.22)
+        self.YOLO_CONF = saved_params.get('YOLO_CONF', 0.35)
         # toleransi okulasi: objek tertutup sebagian jangan langsung hilang
         self.DETECTION_HOLD_FRAMES = saved_params.get('DETECTION_HOLD_FRAMES', 8)
+        self.DETECTION_CONFIRM_FRAMES = saved_params.get('DETECTION_CONFIRM_FRAMES', 2)
         self.BOX_ASPECT_MIN = saved_params.get('BOX_ASPECT_MIN', 0.35)
         self.BOX_ASPECT_MAX = saved_params.get('BOX_ASPECT_MAX', 2.5)
         self.GATE_VERTICAL_TOL_PX = saved_params.get('GATE_VERTICAL_TOL_PX', 110)
-        self.SECONDARY_CAMERA_INDEX = saved_params.get('SECONDARY_CAMERA_INDEX', 1)
+        self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 500)
+        self.SECONDARY_CAMERA_INDEX = saved_params.get('SECONDARY_CAMERA_INDEX', 2)
         self.SESSION_VIDEO_FPS = saved_params.get('SESSION_VIDEO_FPS', 10.0)
-    
-    YOLO_INFERENCE_SIZE = 320
-    YOLO_HALF_PRECISION = False   # CPU tidak mendukung half precision
-    YOLO_DEVICE = 'cpu'           # Paksa jalan di CPU
-    ENABLE_SESSION_RECORDING = False # Set ke False untuk NONAKTIF merekam video sesi
-    SESSION_VIDEO_DIR = "session_videos"    # Folder baru untuk video
-    SESSION_VIDEO_FPS = 10.0                # Simpan video pada 10 FPS (lebih tinggi akan boros disk)
-    TELEMETRY_CHANNEL = "asv_telemetry"
-    VISION_CHANNEL = "asv_vision"
-    MISSION_CHANNEL = "asv_mission"

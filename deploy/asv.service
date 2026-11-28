@@ -1,0 +1,14 @@
+[Unit]
+Description=ASV Aterkia-Gacor Navigation
+After=network.target
+
+[Service]
+User=ibnu
+WorkingDirectory=%h/Downloads/URDC/uslukV2
+ExecStart=/bin/bash %h/Downloads/URDC/uslukV2/run.sh
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

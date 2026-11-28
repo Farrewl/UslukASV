@@ -1,0 +1,6 @@
+# Pixhawk
+SUBSYSTEM=="tty", ATTRS{idVendor}=="26ac", ATTRS{idProduct}=="0011", SYMLINK+="pixhawk", GROUP="dialout"
+# Kamera Depan (misal USB ID)
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="1bcf", ATTRS{idProduct}=="2b80", SYMLINK+="cam_front", GROUP="video"
+# Kamera Bawah (misal USB ID)
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="082d", SYMLINK+="cam_bottom", GROUP="video"

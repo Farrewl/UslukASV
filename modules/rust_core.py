@@ -1,13 +1,12 @@
 """rust_core.py — satu-satunya lapisan hitung. Semua matematika ada di rust/.
 
-Python tidak menduplikasi rumus apa pun: nav, fuzzy P-gain, PID, mixer,
+Python tidak menduplikasi rumus apa pun: nav, fuzzy P-gain, PID, EKF, mixer,
 dan geometri gate/box semuanya dieksekusi fungsi Rust di dalam
 rust/libaterkia_rust.so (lihat rust/src/lib.rs).
 
 Build: ./setup.sh  (atau: cargo build --release --manifest-path rust/Cargo.toml)
 """
 import ctypes
-import math
 import os
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,24 +43,25 @@ _BUILD_HINT = (
     " && cp rust/target/release/libaterkia_rust.so rust/"
 )
 
-
 def _need():
     if lib is None:
         raise RuntimeError(_BUILD_HINT + (f"\n({_last_err})" if _last_err else ""))
 
+_FN_CACHE = {}
 
 def _sig(name, argtypes, restype):
     _need()
-    fn = getattr(lib, name)
-    fn.argtypes = argtypes
-    fn.restype = restype
+    fn = _FN_CACHE.get(name)
+    if fn is None:
+        fn = getattr(lib, name)
+        fn.argtypes = argtypes
+        fn.restype = restype
+        _FN_CACHE[name] = fn
     return fn
-
 
 # ---------------------------------------------------------------- nav math
 def normalize_angle(angle_rad):
     return float(_sig("nav_normalize_angle", [_D], _D)(float(angle_rad)))
-
 
 def distance_bearing(lat1, lon1, lat2, lon2):
     bearing = ctypes.c_double(0.0)
@@ -69,7 +69,6 @@ def distance_bearing(lat1, lon1, lat2, lon2):
               [_D, _D, _D, _D, ctypes.POINTER(ctypes.c_double)], _D)
     dist = fn(float(lat1), float(lon1), float(lat2), float(lon2), ctypes.pointer(bearing))
     return float(dist), float(bearing.value)
-
 
 def destination(lat, lon, distance_m, bearing_rad):
     lat_out = ctypes.c_double(0.0)
@@ -81,38 +80,31 @@ def destination(lat, lon, distance_m, bearing_rad):
        ctypes.pointer(lat_out), ctypes.pointer(lon_out))
     return float(lat_out.value), float(lon_out.value)
 
-
 def cross_track_distance(lat_p, lon_p, lat1, lon1, lat2, lon2):
     fn = _sig("nav_cross_track_distance", [_D] * 6, _D)
     return float(fn(float(lat_p), float(lon_p), float(lat1), float(lon1),
                     float(lat2), float(lon2)))
 
-
 # ------------------------------------------------------------- fuzzy gain
 def gate_p_gain(distance_m, error_px):
     return float(_sig("fuzzy_gate_p_gain", [_D, _D], _D)(float(distance_m), float(error_px)))
 
-
 def docking_p_gain(distance_m, error_px):
     return float(_sig("fuzzy_docking_p_gain", [_D, _D], _D)(float(distance_m), float(error_px)))
-
 
 # ------------------------------------------------------- gate/box geometry
 def estimate_distance(pixel_width, object_width_m, focal_length_px):
     fn = _sig("gv_estimate_distance", [_D, _D, _D], _D)
     return float(fn(float(pixel_width), float(object_width_m), float(focal_length_px)))
 
-
 def yaw_correction(target_x_px, image_center_x, distance_m, focal_length_px):
     fn = _sig("gv_yaw_correction", [_D, _D, _D, _D], _D)
     return float(fn(float(target_x_px), float(image_center_x),
                     float(distance_m), float(focal_length_px)))
 
-
 # -------------------------------------------------------------- mixer/pid
 def clamp(value, lo, hi):
     return float(_sig("mixer_clamp", [_D, _D, _D], _D)(float(value), float(lo), float(hi)))
-
 
 def diff_drive(surge, yaw):
     left = ctypes.c_int(1500)
@@ -122,14 +114,12 @@ def diff_drive(surge, yaw):
     fn(float(surge), float(yaw), ctypes.pointer(left), ctypes.pointer(right))
     return left.value, right.value
 
-
 class _PidC(ctypes.Structure):
     _fields_ = [
         ("kp", _D), ("ki", _D), ("kd", _D),
         ("deadband", _D), ("output_limit", _D), ("integral_limit", _D),
         ("integral", _D), ("last_error", _D),
     ]
-
 
 class PID:
     """PID dari Rust (cf_pid_update). Struktur tetap di memori C."""
@@ -155,3 +145,61 @@ class PID:
         if dt <= 0.0 or dt != dt:
             dt = 0.01
         return float(self._update(ctypes.pointer(self._pid), float(error), float(dt)))
+
+# ---------------------------------------------------------- EKF (heading)
+class _EkfC(ctypes.Structure):
+    _fields_ = [
+        ("q_heading", _D), ("q_bias", _D), ("r_meas", _D),
+        ("heading", _D), ("bias", _D),
+        ("p00", _D), ("p01", _D), ("p11", _D),
+    ]
+
+class EKF:
+    """EKF heading 2-state (heading + gyro bias) dari Rust."""
+
+    def __init__(self, process_noise=1e-3, meas_noise=0.05, init_heading=0.0):
+        self._e = _EkfC()
+        self._init = _sig("cf_ekf_init", [ctypes.POINTER(_EkfC), _D, _D, _D], None)
+        self._predict = _sig("cf_ekf_predict", [ctypes.POINTER(_EkfC), _D, _D], _D)
+        self._update = _sig("cf_ekf_update", [ctypes.POINTER(_EkfC), _D], _D)
+        self._heading = _sig("cf_ekf_heading", [ctypes.POINTER(_EkfC)], _D)
+        self._init(ctypes.pointer(self._e), float(process_noise),
+                   float(meas_noise), float(init_heading))
+
+    def predict(self, gyro_rate, dt):
+        return float(self._predict(ctypes.pointer(self._e), float(gyro_rate), float(dt)))
+
+    def update(self, measured_heading):
+        return float(self._update(ctypes.pointer(self._e), float(measured_heading)))
+
+    def heading(self):
+        return float(self._heading(ctypes.pointer(self._e)))
+
+def pair_gate_advanced(red_list, green_list, max_vert_tol=110.0):
+    """Pasangkan buoy merah & hijau menggunakan algoritma Rust (adaptive vertical tolerance)."""
+    if not red_list or not green_list:
+        return None, 0.0
+    r_arr = (_D * (len(red_list) * 5))()
+    for i, r in enumerate(red_list):
+        b = r.get('box', (0,0,0,0))
+        w, h = b[2] - b[0], b[3] - b[1]
+        r_arr[i*5:i*5+5] = [float(r['cx']), float(r['cy']), float(w), float(h), float(r.get('area', w*h))]
+
+    g_arr = (_D * (len(green_list) * 5))()
+    for j, g in enumerate(green_list):
+        b = g.get('box', (0,0,0,0))
+        w, h = b[2] - b[0], b[3] - b[1]
+        g_arr[j*5:j*5+5] = [float(g['cx']), float(g['cy']), float(w), float(h), float(g.get('area', w*h))]
+
+    out_r = ctypes.c_int(-1)
+    out_g = ctypes.c_int(-1)
+    out_w = ctypes.c_double(0.0)
+
+    fn = _sig("gv_pair_gate_advanced",
+              [ctypes.POINTER(_D), _I, ctypes.POINTER(_D), _I, _D,
+               ctypes.POINTER(_I), ctypes.POINTER(_I), ctypes.POINTER(_D)], _I)
+    res = fn(r_arr, len(red_list), g_arr, len(green_list), float(max_vert_tol),
+             ctypes.pointer(out_r), ctypes.pointer(out_g), ctypes.pointer(out_w))
+    if res == 1 and out_r.value >= 0 and out_g.value >= 0:
+        return (red_list[out_r.value], green_list[out_g.value]), float(out_w.value)
+    return None, 0.0

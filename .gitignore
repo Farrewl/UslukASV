@@ -1,21 +1,32 @@
-# Ignore common image file extensions
-*.jpg
-*.jpeg
-*.png
-*.gif
-*.bmp
-*.tiff
-*.webp
-*.svg
 # Python runtime
+.venv/
+venv/
 __pycache__/
 *.py[cod]
-.venv/
+.pytest_cache/
+*.egg-info/
 
-# Hasil build Rust
+# Rust build artifacts & local binaries (dibangun ulang oleh setup.sh)
 rust/target/
-rust/*.so
-rust/*.dll
+**/*.rs.bk
+*.so
+*.dylib
+*.dll
 
-# Tangkapan kamera
+# Runtime output & data lapangan
 captures/
+data/captures/
+data/waypoint_captures/
+data/monitor/
+*.log
+
+# Rahasia & konfigurasi lokal
+.env
+*.pem
+*.key
+
+# Sampah OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

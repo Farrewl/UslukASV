@@ -1,6 +1,8 @@
 """mavlink.py — deteksi port & koneksi PX4 Pixhawk (6C) lintas platform."""
 import glob
 import os
+import socket
+import threading
 import time
 
 from pymavlink import mavutil
@@ -12,7 +14,7 @@ except ImportError:
 
 HINTS = ("px4", "pixhawk", "auterion", "holybro", "cube", "ardupilot")
 SKIP = ("/dev/ttyS", "/dev/ttyAMA", "/dev/pts")
-BAUDS = (57600, 115200, 921600, 460800)
+BAUDS = (115200, 57600, 921600, 460800)
 
 
 def list_candidates(preferred=None):
@@ -38,13 +40,16 @@ def list_candidates(preferred=None):
     return found
 
 
-def connect(preferred=None, baud=None, timeout_s=4.0):
+MAVLINK_SOURCE_SYSTEM = 241  # source khusus, tidak bercampur dengan QGC (sysid 255)
+
+
+def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOURCE_SYSTEM):
     """Coba semua port + baud sampai ada heartbeat. Return (master, label) atau (None, err)."""
     err = "tidak ada port serial"
     for port in list_candidates(preferred):
         for rate in ([baud] if baud else BAUDS):
             try:
-                master = mavutil.mavlink_connection(port, baud=rate)
+                master = mavutil.mavlink_connection(port, baud=rate, source_system=source_system)
             except Exception as e:
                 err = f"{port}@{rate}: {e}"
                 continue
@@ -57,7 +62,7 @@ def connect(preferred=None, baud=None, timeout_s=4.0):
                 hb = None
             if hb is not None:
                 print(f"PX4 terhubung: {port}@{rate} "
-                      f"(sysid {master.target_system}, comp {master.target_component})")
+                      f"(sysid {master.source_system}, comp {master.source_component})")
                 return master, f"{port}@{rate}"
             try:
                 master.close()
@@ -83,3 +88,82 @@ def request_streams(master, hz=10):
                     mid, int(1e6 / hz), 0, 0, 0, 0, 0)
     except Exception as e:
         print(f"PERINGATAN: gagal minta stream MAVLink: {e}")
+
+
+class MavlinkForwarder:
+    """Jembatan serial Pixhawk <-> UDP QGC, tanpa MAVProxy.
+
+    Downlink : setiap msg MAVLink dari serial dikirim ke GCS_IP:GCS_PORT dan
+               alamat QGC terakhir yang mengirim paket.
+    Uplink   : paket mentah dari QGC ditulis apa adanya ke serial Pixhawk.
+    """
+
+    def __init__(self, master, gcs_ip="127.0.0.1", gcs_port=14550, write_lock=None,
+                 allowed_ip=None):
+        self.master = master
+        self.gcs = (gcs_ip, int(gcs_port))
+        self.allowed_ip = allowed_ip or gcs_ip
+        self.qgc_addr = (self.allowed_ip, int(gcs_port)) if self.allowed_ip not in ('', '0.0.0.0') else None
+        self.lock = write_lock or threading.Lock()
+        self.running = False
+        self.sock = None
+        self.thread = None
+
+    def start(self):
+        if self.running:
+            return
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("0.0.0.0", 0))
+        self.sock.setblocking(False)
+        self.running = True
+        self.thread = threading.Thread(target=self._rx_loop, daemon=True)
+        self.thread.start()
+
+    def downlink(self, msg):
+        if not self.running or self.sock is None:
+            return
+        try:
+            data = msg.get_msgbuf()
+        except Exception:
+            return
+        if not data:
+            return
+        targets = [self.gcs]
+        if self.qgc_addr and self.qgc_addr not in targets:
+            targets.append(self.qgc_addr)
+        for addr in targets:
+            try:
+                self.sock.sendto(data, addr)
+            except OSError:
+                pass
+
+    def _rx_loop(self):
+        while self.running:
+            try:
+                data, addr = self.sock.recvfrom(65535)
+            except (BlockingIOError, InterruptedError):
+                time.sleep(0.001)
+                continue
+            except OSError:
+                break
+            if not data:
+                continue
+            # Hanya terima uplink dari IP operator/GCS yang tervalidasi
+            if self.allowed_ip and self.allowed_ip not in ('', '0.0.0.0') and addr[0] != self.allowed_ip:
+                continue
+            self.qgc_addr = addr
+            with self.lock:
+                try:
+                    self.master.write(data)
+                except Exception:
+                    pass
+
+    def stop(self):
+        self.running = False
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None

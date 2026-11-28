@@ -32,8 +32,22 @@ models/                  best5.onnx, box_hijau.onnx, blue_box.onnx, red_box.onnx
 
 Override tanpa mengubah kode:
 - `ASV_CAMERA=2` pilih index kamera
-- `ASV_MAVLINK=/dev/ttyACM0` atau `COM8` pilih port Pixhawk
-- `ASV_BAUD=921600` paksa baud (default auto)
+- `ASV_MAVLINK=/dev/ttyACM0` atau `COM8` pilih port Pixhawk (auto-detect `/dev/ttyACM*` / `COM*`)
+- `ASV_BAUD=115200` paksa baud (default auto, urutan coba: 115200 → 57600 → 921600 → 460800)
+
+## QGroundControl bareng Python (tanpa MAVProxy)
+
+Python satu-satunya yang memegang serial Pixhawk. Packet serial diteruskan dua arah lewat UDP:
+serial → QGC (`GCS_IP:GCS_PORT`) dan QGC → serial.
+
+```bash
+GCS_FORWARD=1 GCS_IP=127.0.0.1 GCS_PORT=14550 ./run.sh
+```
+
+Di QGC tambahkan link UDP yang listen di port `14550`. Python akan mengirim telemetri ke port itu;
+QGC membalas dari alamatnya sendiri, lalu Python meneruskan balasan (Arm/Disarm, ganti mode,
+GPS virtual) langsung ke Pixhawk. Tidak perlu MAVProxy, tidak ada `Device or resource busy`.
+Saat program berhenti (`q` / Ctrl+C), thruster dikirim netral `0` sebelum socket dan serial ditutup.
 
 ## Cek cepat
 

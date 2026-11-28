@@ -40,6 +40,10 @@ def main():
 
     def _shutdown(*_a):
         stop.set()
+        try:
+            worker.stop()
+        except Exception:
+            pass
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -64,6 +68,8 @@ def main():
             worker.wait(5000)
         except Exception:
             pass
+        if worker.isRunning():
+            print("PERINGATAN: worker tidak berhenti dalam 5 s; paksa keluar.")
         print("Runtime berhenti.")
 
 

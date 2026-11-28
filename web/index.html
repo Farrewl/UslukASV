@@ -3,136 +3,285 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ASV Dashboard</title>
+<title>Ambater</title>
+<link rel="stylesheet" href="vendor/leaflet.css"/>
 <style>
-  :root{--bg:#111217;--panel:#181b1f;--line:#26282d;--fg:#d8d9da;--dim:#8e8e8e;
-        --blue:#3274d9;--green:#73bf69;--orange:#ff9830;--red:#f2495c}
+  :root{
+    --bg:#f4f5f7; --panel:#fff; --panel2:#f6f8fa; --line:#d8dce2; --line2:#e1e4e8;
+    --fg:#1f2328; --dim:#6e7681; --blue:#0969da; --green:#1a7f37; --amber:#bf8700;
+    --red:#cf222e; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
   *{box-sizing:border-box}
-  html,body{height:100%;overflow:hidden}
-  body{margin:0;font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
-       background:var(--bg);color:var(--fg);display:flex;flex-direction:column}
-  header{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:8px 14px;
-         background:var(--panel);border-bottom:1px solid var(--line)}
-  header h1{margin:0;font-size:14px;font-weight:600;letter-spacing:.2px}
-  header .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:1px 6px}
-  #dot{width:8px;height:8px;border-radius:50%;background:var(--red)}
-  #dot.on{background:var(--green);box-shadow:0 0 8px var(--green)}
-  #url{margin-left:auto;font-size:11px;color:var(--dim);max-width:40vw;overflow:hidden;
-       text-overflow:ellipsis;white-space:nowrap}
+  [hidden]{display:none !important}
+  html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+
+  header{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:13px;font-weight:700;letter-spacing:.04em;margin:0}
+  .pill{padding:2px 8px;border:1px solid var(--line);border-radius:3px;font:10px/1.4 var(--mono);text-transform:uppercase;background:var(--panel2)}
+  .pill.on{border-color:rgba(9,105,218,.3);color:var(--blue)}
+  .pill.bad{border-color:rgba(207,34,46,.3);color:var(--red)}
+  #dot{width:8px;height:8px;border-radius:50%;background:var(--red);flex:0 0 auto}
+  #dot.on{background:var(--green);box-shadow:0 0 6px rgba(26,127,55,.4)}
+  #hdr-right{margin-left:auto;display:flex;align-items:center;gap:12px;min-width:0}
+  #clock{font:11px var(--mono);color:var(--dim)}
+  #url{font:10px var(--mono);color:var(--dim);max-width:28vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
   main{flex:1 1 auto;min-height:0;display:flex;gap:10px;padding:10px;overflow:hidden}
-  .video{flex:1 1 auto;min-width:0;min-height:0;background:#000;border:1px solid var(--line);
-         border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden}
-  .video img{max-width:100%;max-height:100%;width:auto;height:auto;display:block;object-fit:contain}
-  .video .empty{color:var(--dim)}
-  aside{flex:0 0 290px;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:hidden}
-  .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;min-height:0}
-  .panel h2{margin:0 0 8px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);font-weight:600}
-  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .tile{background:#111217;border:1px solid var(--line);border-radius:4px;padding:7px 9px;min-width:0}
-  .tile .k{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);
-           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tile .v{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px;
-           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tile .v.small{font-size:13px;font-weight:500}
-  .g{color:var(--green)}.o{color:var(--orange)}.r{color:var(--red)}.b{color:var(--blue)}
-  .kv{display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-size:12px;
-      border-bottom:1px solid var(--line)}
-  .kv:last-child{border-bottom:0}
-  .kv span{color:var(--dim);white-space:nowrap}
-  .kv b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;
-        overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #nc{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-      background:rgba(17,18,23,.96);z-index:10}
-  #nc .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;
-            padding:22px;width:min(400px,90vw);text-align:center}
-  #nc h2{margin:0 0 6px;font-size:15px;font-weight:600}
+  .stage{display:flex;flex:1 1 auto;min-width:0;min-height:0;gap:10px}
+
+  .video-panel{position:relative;flex:1 1 auto;min-width:0;min-height:0;background:#000;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+  .video-panel img#v{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:2}
+  #vempty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:11px var(--mono);color:#8c959f;background:#000;z-index:1}
+  .side-cam{position:absolute;right:8px;bottom:8px;width:200px;height:112px;background:#000;border:1px solid var(--line);border-radius:3px;overflow:hidden;display:flex;flex-direction:column;z-index:4;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+  .side-cam .hdr{display:flex;justify-content:space-between;padding:3px 6px;background:var(--panel2);font:9px var(--mono);color:var(--dim);border-bottom:1px solid var(--line)}
+  .side-cam .body{position:relative;flex:1;background:#000;display:flex;align-items:center;justify-content:center}
+  .side-cam img#v2{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2}
+  #v2empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:9px var(--mono);color:#8c959f;background:#000;z-index:1}
+
+  aside{flex:0 0 380px;min-height:0;display:flex;flex-direction:column;gap:10px;overflow-y:auto;padding-right:2px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:10px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .panel h2{margin:0 0 8px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:700}
+
+  .att-row{display:grid;grid-template-columns:1fr 110px;gap:8px}
+  .att-wrap{background:#0d1117;border:1px solid var(--line);border-radius:4px;position:relative;overflow:hidden}
+  canvas#c-att{display:block;width:100%;height:120px;background:#0d1117}
+  canvas#c-comp{display:block;width:110px;height:110px;background:#0d1117;border:1px solid var(--line);border-radius:50%;margin:0 auto}
+  .att-label{position:absolute;top:5px;left:7px;font:9px var(--mono);color:rgba(255,255,255,.65);letter-spacing:.06em}
+
+  .gauges{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+  .gauge{display:flex;align-items:center;gap:8px}
+  .gauge .name{width:52px;font:9px var(--mono);text-transform:uppercase;color:var(--dim);letter-spacing:.04em}
+  .gauge .track{flex:1;height:8px;background:var(--panel2);border:1px solid var(--line2);border-radius:4px;overflow:hidden}
+  .gauge .track i{display:block;height:100%;width:0;background:var(--green);transition:width .3s}
+  #bar-volt{background:var(--amber)}
+  .gauge b{width:62px;text-align:right;font:600 12px var(--mono);font-variant-numeric:tabular-nums}
+
+  #map{width:100%;height:230px;background:var(--panel2);border-radius:3px;border:1px solid var(--line2)}
+
+  #nc{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(244,245,247,.94);z-index:30}
+  #nc[hidden]{display:none !important}
+  #nc .card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:22px;width:min(360px,90vw);text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.08)}
+  #nc h2{margin:0 0 6px;font-size:14px;font-weight:700}
   #nc p{margin:0 0 12px;color:var(--dim);font-size:12px}
-  #nc input{width:100%;padding:8px 9px;border-radius:4px;border:1px solid var(--line);
-            background:#111217;color:var(--fg);font-size:12px}
-  #nc button{margin-top:9px;width:100%;padding:8px;border:0;border-radius:4px;
-             background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
-  #nc small{display:block;margin-top:9px;color:var(--dim);font-size:11px;min-height:13px}
-  [hidden]{display:none!important}
+  #nc input{width:100%;padding:8px 9px;border-radius:3px;border:1px solid var(--line);background:var(--panel2);color:var(--fg);font-size:12px}
+  #nc button{margin-top:10px;width:100%;padding:8px;border:0;border-radius:3px;background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+  #nc small{display:block;margin-top:8px;color:var(--dim);font-size:11px;min-height:13px}
+  @media(max-width:900px){body{flex-direction:column;overflow:auto}main{flex-direction:column;min-height:0}.stage{flex-direction:column}.video-panel{min-height:42vh}aside{flex:0 0 auto;width:100%}#url{display:none}.side-cam{width:160px;height:90px}}
 </style>
 </head>
 <body>
 <header>
   <span id="dot"></span>
-  <h1>ASV</h1>
-  <span class="tag" id="link">offline</span>
-  <span id="url">-</span>
+  <h1>Ambater</h1>
+  <span class="pill" id="navmode">NAV: —</span>
+  <button id="btn-estop" style="background:#cf222e;color:#fff;border:0;border-radius:3px;padding:3px 8px;font:bold 11px var(--mono);cursor:pointer;margin-left:8px">E-STOP</button>
+  <div id="hdr-right"><span id="clock">--:--:--</span><span id="url">-</span></div>
 </header>
 
 <div id="nc">
   <div class="card">
     <h2>Not connected…</h2>
     <p>Masukkan alamat WebSocket ASV lalu hubungkan.</p>
-    <input id="wsurl" placeholder="wss://nama-tunnel.example/ws" autocomplete="off" spellcheck="false">
+    <input id="wsurl" placeholder="ws://localhost:8765/" autocomplete="off" spellcheck="false">
     <button id="btn">Connect</button>
     <small id="ncerr"></small>
   </div>
 </div>
 
 <main>
-  <section class="video" id="vwrap">
-    <span class="empty" id="vempty">menunggu frame…</span>
-    <img id="v" alt="stream" hidden>
-  </section>
-
-  <aside>
-    <div class="panel">
-      <h2>Mission</h2>
-      <div class="tiles">
-        <div class="tile"><div class="k">State</div><div class="v small b" id="t-state">-</div></div>
-        <div class="tile"><div class="k">Waypoint</div><div class="v small" id="t-wp">-</div></div>
-        <div class="tile"><div class="k">Gate err</div><div class="v" id="t-gate">-</div></div>
-        <div class="tile"><div class="k">Dock err</div><div class="v" id="t-dock">-</div></div>
+  <div class="stage">
+    <section class="video-panel">
+      <img id="v" alt="main stream" hidden>
+      <span id="vempty">menunggu frame…</span>
+      <div class="side-cam">
+        <div class="hdr"><span>CAM 2 · SIDE</span><span id="v2st">OFF</span></div>
+        <div class="body">
+          <img id="v2" alt="side stream" hidden>
+          <span id="v2empty">menunggu frame…</span>
+        </div>
       </div>
-    </div>
+    </section>
 
-    <div class="panel">
-      <h2>Vehicle</h2>
-      <div class="tiles">
-        <div class="tile"><div class="k">Voltage</div><div class="v" id="t-volt">-</div></div>
-        <div class="tile"><div class="k">Battery</div><div class="v" id="t-batt">-</div></div>
-        <div class="tile"><div class="k">GPS</div><div class="v small" id="t-gps">-</div></div>
-        <div class="tile"><div class="k">Speed</div><div class="v small" id="t-spd">-</div></div>
+    <aside>
+      <div class="panel">
+        <h2>Telemetry</h2>
+        <div class="att-row">
+          <div class="att-wrap">
+            <span class="att-label">ATTITUDE · ROLL / PITCH</span>
+            <canvas id="c-att"></canvas>
+          </div>
+          <div>
+            <canvas id="c-comp" title="Yaw"></canvas>
+            <div style="text-align:center;font:10px var(--mono);color:var(--dim);margin-top:3px">YAW</div>
+          </div>
+        </div>
+        <div class="gauges">
+          <div class="gauge"><span class="name">Battery</span><div class="track"><i id="bar-batt"></i></div><b id="v-batt">-</b></div>
+          <div class="gauge"><span class="name">Voltage</span><div class="track"><i id="bar-volt"></i></div><b id="v-volt">-</b></div>
+        </div>
       </div>
-      <div class="kv"><span>heading</span><b id="t-hdg">-</b></div>
-      <div class="kv"><span>buoy</span><b id="t-buoy">-</b></div>
-      <div class="kv"><span>link</span><b id="t-mav">-</b></div>
-    </div>
-  </aside>
+
+      <div class="panel">
+        <h2>GPS Track</h2>
+        <div id="map" style="position:relative">
+          <canvas id="c-track" style="position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none"></canvas>
+        </div>
+      </div>
+    </aside>
+  </div>
 </main>
 
+<script src="vendor/leaflet.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const defaultUrl = qs.get("ws") || localStorage.getItem("asv_ws") ||
-  (location.protocol === "https:" ? "wss://" + location.hostname + "/ws" : "ws://" + location.hostname + ":8765");
+  (location.protocol === "https:" ? "wss://" + location.hostname + "/ws" : "ws://" + (location.hostname || "localhost") + ":8765/");
 $("wsurl").value = defaultUrl;
 
 let ws = null, retry = null;
+let hasFrame = false, lastFrameAt = 0;
+let curRoll = null, curPitch = null, curYaw = null;
 
-function setConnected(on, text) {
-  $("dot").classList.toggle("on", on);
-  $("link").textContent = on ? "online" : "offline";
-  $("url").textContent = on ? (ws && ws.url) : "-";
-  $("nc").hidden = on;
-  if (!on) {
-    $("ncerr").textContent = text || "";
-    $("v").hidden = true;
-    $("vempty").hidden = false;
-  }
+function showMainPlaceholder(show) {
+  $("vempty").hidden = !show;
+  $("vempty").style.display = show ? "flex" : "none";
 }
 
-const set = (id, value, cls) => {
-  const el = $(id);
-  el.textContent = value;
-  if (cls !== undefined) el.className = el.className.split(" ")[0] + (cls ? " " + cls : "");
-};
+function fitCanvas(c) {
+  const ctx = c.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return {ctx, w, h};
+}
 
-const tone = (v) => (v > 40 ? "r" : v > 20 ? "o" : "g");
+function drawAttitude(roll, pitch) {
+  const c = $("c-att");
+  if (!c || !c.clientWidth) return;
+  const {ctx, w, h} = fitCanvas(c);
+  ctx.clearRect(0, 0, w, h);
+  if (roll == null || pitch == null) {
+    ctx.fillStyle = "#8c959f"; ctx.font = "10px monospace";
+    ctx.textAlign = "center"; ctx.fillText("MENUNGGU DATA", w/2, h/2+4);
+    return;
+  }
+  const r = roll * Math.PI / 180;
+  const p = Math.max(-90, Math.min(90, pitch));
+  ctx.save();
+  ctx.translate(w/2, h/2);
+  ctx.rotate(-r);
+  ctx.translate(0, p * 1.1);
+  const span = Math.max(w, h) * 2;
+  ctx.fillStyle = "#1f6fb2"; ctx.fillRect(-span, -span, span*2, span);
+  ctx.fillStyle = "#7a4b22"; ctx.fillRect(-span, 0, span*2, span);
+  ctx.strokeStyle = "#f0f6fc"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-span, 0); ctx.lineTo(span, 0); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.lineWidth = 1;
+  for (let d = -10; d <= 10; d += 10) {
+    if (d === 0) continue;
+    const y = d * 4;
+    ctx.beginPath(); ctx.moveTo(-26, y); ctx.lineTo(26, y); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.7)"; ctx.font = "9px monospace"; ctx.textAlign = "center";
+    ctx.fillText(Math.abs(d) + "", -38, y+3);
+  }
+  ctx.restore();
+  ctx.strokeStyle = "#f0ad4e"; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(w/2-22, h/2); ctx.lineTo(w/2-7, h/2);
+  ctx.moveTo(w/2+7, h/2); ctx.lineTo(w/2+22, h/2);
+  ctx.moveTo(w/2, h/2-3); ctx.lineTo(w/2, h/2+3);
+  ctx.stroke();
+  ctx.fillStyle = "#f0ad4e"; ctx.font = "10px monospace"; ctx.textAlign = "left";
+  ctx.fillText("R " + roll.toFixed(1) + "°", 6, h-6);
+  ctx.textAlign = "right";
+  ctx.fillText("P " + pitch.toFixed(1) + "°", w-6, h-6);
+}
+
+function drawCompass(yaw) {
+  const c = $("c-comp");
+  if (!c || !c.clientWidth) return;
+  const {ctx, w, h} = fitCanvas(c);
+  const cx = w/2, cy = h/2, R = Math.min(w,h)/2 - 6;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "#d8dce2"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.stroke();
+  if (yaw == null) {
+    ctx.fillStyle = "#8c959f"; ctx.font = "10px monospace"; ctx.textAlign = "center";
+    ctx.fillText("-", cx, cy+4); return;
+  }
+  const rad = yaw * Math.PI / 180;
+  const dirs = [["N",0],["E",90],["S",180],["W",270]];
+  ctx.font = "bold 10px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const [label, deg] of dirs) {
+    const a = (deg - yaw) * Math.PI/180 - Math.PI/2;
+    const x = cx + Math.cos(a)*(R-11), y = cy + Math.sin(a)*(R-11);
+    ctx.fillStyle = label === "N" ? "#cf222e" : "#6e7681";
+    ctx.fillText(label, x, y);
+  }
+  ctx.fillStyle = "#0969da";
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(rad-Math.PI/2)*R*0.75, cy + Math.sin(rad-Math.PI/2)*R*0.75);
+  ctx.lineTo(cx + Math.cos(rad+2.7)*8, cy + Math.sin(rad+2.7)*8);
+  ctx.lineTo(cx + Math.cos(rad-2.7)*8, cy + Math.sin(rad-2.7)*8);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#1f2328"; ctx.font = "bold 11px monospace";
+  ctx.fillText(Math.round((yaw+360)%360) + "°", cx, cy+16);
+}
+
+let map = null, marker = null, polyline = null, latlngs = [];
+if (typeof L !== 'undefined') {
+  try {
+    map = L.map('map', {zoomControl: false}).setView([-7.915, 112.589], 18);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19}).addTo(map);
+    polyline = L.polyline([], {color: '#0969da', weight: 2.5, opacity: 0.85}).addTo(map);
+  } catch (e) { map = null; }
+}
+
+function drawTrackCanvas() {
+  const c = $("c-track");
+  if (!c || !c.clientWidth || latlngs.length < 2) return;
+  const {ctx, w, h} = fitCanvas(c);
+  ctx.clearRect(0,0,w,h);
+  let minLat=Infinity, maxLat=-Infinity, minLon=Infinity, maxLon=-Infinity;
+  for (const [lat,lon] of latlngs) {
+    if (lat < minLat) minLat = lat; if (lat > maxLat) maxLat = lat;
+    if (lon < minLon) minLon = lon; if (lon > maxLon) maxLon = lon;
+  }
+  const dLat = Math.max(0.0001, maxLat - minLat);
+  const dLon = Math.max(0.0001, maxLon - minLon);
+  const pad = 12;
+  const mapX = (lon) => pad + ((lon - minLon)/dLon)*(w - pad*2);
+  const mapY = (lat) => h - pad - ((lat - minLat)/dLat)*(h - pad*2);
+  ctx.strokeStyle = "#0969da"; ctx.lineWidth = 2; ctx.beginPath();
+  for (let i=0; i<latlngs.length; i++) {
+    const x = mapX(latlngs[i][1]), y = mapY(latlngs[i][0]);
+    if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+  const last = latlngs[latlngs.length-1];
+  ctx.fillStyle = "#1a7f37"; ctx.beginPath();
+  ctx.arc(mapX(last[1]), mapY(last[0]), 4, 0, Math.PI*2); ctx.fill();
+}
+
+function updateGPS(lat, lon) {
+  if (lat == null || lon == null || (lat === 0 && lon === 0)) return;
+  const pos = [lat, lon];
+  latlngs.push(pos);
+  if (latlngs.length > 400) latlngs.shift();
+  if (map && polyline) {
+    polyline.setLatLngs(latlngs);
+    if (!marker) {
+      marker = L.circleMarker(pos, {radius: 5, color: '#1a7f37', fillColor: '#1a7f37', fillOpacity: 0.9, weight: 1}).addTo(map);
+      map.setView(pos, 18);
+    } else marker.setLatLng(pos);
+  }
+  drawTrackCanvas();
+}
+
+const set = (id, value) => { const el = $(id); if (el) el.textContent = value; };
+$("v").onload = () => { hasFrame = true; lastFrameAt = Date.now(); showMainPlaceholder(false); };
 
 function connect(url) {
   clearTimeout(retry);
@@ -140,42 +289,77 @@ function connect(url) {
   setConnected(false, "menghubungkan…");
   ws = new WebSocket(url);
   ws.onopen = () => { localStorage.setItem("asv_ws", url); setConnected(true); };
-  ws.onclose = () => { setConnected(false, "koneksi terputus, mencoba lagi…"); retry = setTimeout(() => connect(url), 2000); };
-  ws.onerror = () => setConnected(false, "gagal terhubung ke " + url);
+  ws.onclose = () => { setConnected(false, "koneksi terputus, mencoba lagi…"); hasFrame = false; showMainPlaceholder(true); retry = setTimeout(() => connect(url), 2000); };
+  ws.onerror = () => { setConnected(false, "gagal terhubung ke " + url); hasFrame = false; showMainPlaceholder(true); };
   ws.onmessage = (ev) => {
-    let d;
-    try { d = JSON.parse(ev.data); } catch (e) { return; }
+    let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (d.type === "vision_update") {
       if (d.frame_base64) {
         $("v").src = "data:image/jpeg;base64," + d.frame_base64;
-        $("v").hidden = false;
-        $("vempty").hidden = true;
+        $("v").hidden = false; hasFrame = true; lastFrameAt = Date.now(); showMainPlaceholder(false);
       }
-      const c = d.buoy_counts || {}, i = d.info || {};
-      set("t-state", i.state || "-");
-      set("t-wp", i.wp_idx == null ? "-" : "#" + i.wp_idx + " · " + i.wp_dist + "m");
-      const ge = i.gate_error;
-      set("t-gate", ge == null ? "-" : (ge > 0 ? "+" : "") + ge + "px", ge == null ? "" : tone(Math.abs(ge)));
-      const bo = i.blue_offset;
-      set("t-dock", bo == null ? "-" : (bo > 0 ? "+" : "") + bo + "px", bo == null ? "" : tone(Math.abs(bo)));
-      set("t-buoy", (c.red || 0) + " merah / " + (c.green || 0) + " hijau");
+      if (d.secondary_base64) {
+        $("v2").src = "data:image/jpeg;base64," + d.secondary_base64;
+        $("v2").hidden = false; $("v2empty").hidden = true; $("v2st").textContent = "LIVE";
+      } else {
+        $("v2").hidden = true; $("v2empty").hidden = false; $("v2st").textContent = "OFF";
+      }
+      const i = d.info || {};
+      set("navmode", "NAV: " + (i.nav_status || "VISION_NAV"));
     }
     if (d.type === "telemetry") {
       const x = d.data || {};
-      set("t-volt", x.voltage ? x.voltage.toFixed(1) + "V" : "-", x.voltage ? "" : "r");
-      set("t-batt", x.battery_pct == null ? "-" : x.battery_pct.toFixed(0) + "%",
-          x.battery_pct == null ? "" : x.battery_pct < 20 ? "r" : x.battery_pct < 40 ? "o" : "g");
-      set("t-gps", x.gps_fix == null ? "-" : x.gps_fix + " · " + (x.gps_sats || 0) + "sat");
-      set("t-spd", x.groundspeed == null ? "-" : x.groundspeed.toFixed(1) + " m/s");
-      set("t-hdg", x.heading == null ? "-" : x.heading.toFixed(0) + "°");
-      set("t-mav", x.mavlink || "-", x.mavlink && x.mavlink !== "-" ? "g" : "r");
+      curRoll = x.roll == null ? null : x.roll;
+      curPitch = x.pitch == null ? null : x.pitch;
+      curYaw = x.yaw == null ? null : x.yaw;
+      drawAttitude(curRoll, curPitch);
+      drawCompass(curYaw);
+
+      const pct = x.battery_pct;
+      set("v-batt", pct == null ? "-" : pct.toFixed(0) + "%");
+      $("bar-batt").style.width = (pct == null ? 0 : Math.max(0, Math.min(100, pct))) + "%";
+      const v = x.voltage;
+      set("v-volt", v == null ? "-" : v.toFixed(1) + " V");
+      $("bar-volt").style.width = (v == null ? 0 : Math.max(0, Math.min(100, ((v - 9) / 4) * 100))) + "%";
+      updateGPS(x.lat, x.lon);
     }
   };
 }
 
-$("btn").onclick = () => connect($("wsurl").value.trim());
-$("wsurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn").click(); });
+function setConnected(on, text) {
+  $("dot").classList.toggle("on", on);
+  if (!on) set("navmode", "NAV: OFFLINE");
+  $("url").textContent = on ? (ws && ws.url) : "-";
+  $("nc").hidden = on;
+  $("nc").style.display = on ? "none" : "flex";
+  if (!on) {
+    $("ncerr").textContent = text || "";
+    $("v").hidden = true; hasFrame = false; showMainPlaceholder(true);
+    curRoll = curPitch = curYaw = null;
+    drawAttitude(null, null); drawCompass(null);
+    set("v-batt", "-"); set("v-volt", "-");
+    $("bar-batt").style.width = "0%"; $("bar-volt").style.width = "0%";
+  }
+}
 
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN && hasFrame && Date.now() - lastFrameAt > 2000) {
+    hasFrame = false; showMainPlaceholder(true);
+  }
+}, 500);
+window.addEventListener('resize', () => { drawAttitude(curRoll, curPitch); drawCompass(curYaw); });
+
+$("btn").onclick = () => connect($("wsurl").value.trim());
+$("btn-estop").onclick = () => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    if (confirm("AKTIFKAN EMERGENCY STOP?")) {
+      ws.send(JSON.stringify({cmd: "estop"}));
+    }
+  }
+};
+$("wsurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn").click(); });
+setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("id-ID"); }, 1000);
+drawAttitude(null, null); drawCompass(null);
 connect(defaultUrl);
 </script>
 </body>

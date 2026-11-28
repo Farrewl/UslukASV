@@ -82,8 +82,15 @@ async def serve():
             await asyncio.gather(sender(), receiver())
         except Exception:
             pass
+        finally:
+            bus.remove_sub(sub)
 
-    async with websockets.serve(handler, WS_HOST, WS_PORT, max_queue=2):
-        print(f"WebSocket  : ws://{WS_HOST}:{WS_PORT}")
-        print(f"Dashboard  : http://{WS_HOST}:{WEB_PORT}  (statis: web/index.html)")
-        await asyncio.Future()
+    for port in (WS_PORT, WS_PORT + 1):
+        try:
+            async with websockets.serve(handler, WS_HOST, port, max_queue=2):
+                print(f"WebSocket  : ws://{WS_HOST}:{port}")
+                print(f"Dashboard  : http://{WS_HOST}:{WEB_PORT}  (statis: web/index.html)")
+                await asyncio.Future()
+            break
+        except OSError as e:
+            print(f"PERINGATAN: WebSocket port {port} gagal bind ({e}), coba port lain.")
