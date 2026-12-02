@@ -59,11 +59,24 @@ def _sig(name, argtypes, restype):
         _FN_CACHE[name] = fn
     return fn
 
+
+class NonFiniteInput(ValueError):
+    """Input non-finite (NaN/inf) ke jalur kontrol. Fail cepat, bukan fail-silent."""
+
+
+def _finite(name, *values):
+    for v in values:
+        f = float(v)
+        if not (f == f and f not in (float('inf'), float('-inf'))):
+            raise NonFiniteInput(f"{name}: input non-finite: {v!r}")
+
 # ---------------------------------------------------------------- nav math
 def normalize_angle(angle_rad):
+    _finite('normalize_angle', angle_rad)
     return float(_sig("nav_normalize_angle", [_D], _D)(float(angle_rad)))
 
 def distance_bearing(lat1, lon1, lat2, lon2):
+    _finite('distance_bearing', lat1, lon1, lat2, lon2)
     bearing = ctypes.c_double(0.0)
     fn = _sig("nav_distance_bearing",
               [_D, _D, _D, _D, ctypes.POINTER(ctypes.c_double)], _D)
@@ -71,6 +84,7 @@ def distance_bearing(lat1, lon1, lat2, lon2):
     return float(dist), float(bearing.value)
 
 def destination(lat, lon, distance_m, bearing_rad):
+    _finite('destination', lat, lon, distance_m, bearing_rad)
     lat_out = ctypes.c_double(0.0)
     lon_out = ctypes.c_double(0.0)
     fn = _sig("nav_destination",
@@ -81,32 +95,40 @@ def destination(lat, lon, distance_m, bearing_rad):
     return float(lat_out.value), float(lon_out.value)
 
 def cross_track_distance(lat_p, lon_p, lat1, lon1, lat2, lon2):
+    _finite('cross_track_distance', lat_p, lon_p, lat1, lon1, lat2, lon2)
     fn = _sig("nav_cross_track_distance", [_D] * 6, _D)
     return float(fn(float(lat_p), float(lon_p), float(lat1), float(lon1),
                     float(lat2), float(lon2)))
 
 # ------------------------------------------------------------- fuzzy gain
 def gate_p_gain(distance_m, error_px):
+    _finite('gate_p_gain', distance_m, error_px)
     return float(_sig("fuzzy_gate_p_gain", [_D, _D], _D)(float(distance_m), float(error_px)))
 
 def docking_p_gain(distance_m, error_px):
+    _finite('docking_p_gain', distance_m, error_px)
     return float(_sig("fuzzy_docking_p_gain", [_D, _D], _D)(float(distance_m), float(error_px)))
 
 # ------------------------------------------------------- gate/box geometry
 def estimate_distance(pixel_width, object_width_m, focal_length_px):
+    # output inf (pix_w<=5 / focal<=0) adalah kondisi domain, bukan input non-finite
+    _finite('estimate_distance', pixel_width, object_width_m, focal_length_px)
     fn = _sig("gv_estimate_distance", [_D, _D, _D], _D)
     return float(fn(float(pixel_width), float(object_width_m), float(focal_length_px)))
 
 def yaw_correction(target_x_px, image_center_x, distance_m, focal_length_px):
+    _finite('yaw_correction', target_x_px, image_center_x, distance_m, focal_length_px)
     fn = _sig("gv_yaw_correction", [_D, _D, _D, _D], _D)
     return float(fn(float(target_x_px), float(image_center_x),
                     float(distance_m), float(focal_length_px)))
 
 # -------------------------------------------------------------- mixer/pid
 def clamp(value, lo, hi):
+    _finite('clamp', value, lo, hi)
     return float(_sig("mixer_clamp", [_D, _D, _D], _D)(float(value), float(lo), float(hi)))
 
 def diff_drive(surge, yaw):
+    _finite('diff_drive', surge, yaw)
     left = ctypes.c_int(1500)
     right = ctypes.c_int(1500)
     fn = _sig("mixer_diff_drive", [_D, _D, ctypes.POINTER(ctypes.c_int),
@@ -142,7 +164,8 @@ class PID:
         self._reset(ctypes.pointer(self._pid))
 
     def update(self, error, dt):
-        if dt <= 0.0 or dt != dt:
+        _finite('PID.update', error, dt)
+        if dt <= 0.0:
             dt = 0.01
         return float(self._update(ctypes.pointer(self._pid), float(error), float(dt)))
 
@@ -155,7 +178,12 @@ class _EkfC(ctypes.Structure):
     ]
 
 class EKF:
-    """EKF heading 2-state (heading + gyro bias) dari Rust."""
+    """EKF heading 2-state (heading + gyro bias) dari Rust.
+
+    Menolak input NaN (gyro/measured) dan melakukan auto-reset jika input
+    terus-menerus non-finite (MAX_CONSECUTIVE_REJECTS).
+    """
+    MAX_CONSECUTIVE_REJECTS = 10
 
     def __init__(self, process_noise=1e-3, meas_noise=0.05, init_heading=0.0):
         self._e = _EkfC()
@@ -163,13 +191,34 @@ class EKF:
         self._predict = _sig("cf_ekf_predict", [ctypes.POINTER(_EkfC), _D, _D], _D)
         self._update = _sig("cf_ekf_update", [ctypes.POINTER(_EkfC), _D], _D)
         self._heading = _sig("cf_ekf_heading", [ctypes.POINTER(_EkfC)], _D)
-        self._init(ctypes.pointer(self._e), float(process_noise),
-                   float(meas_noise), float(init_heading))
+        self._args = (float(process_noise), float(meas_noise), float(init_heading))
+        self._rejects = 0
+        self._init(ctypes.pointer(self._e), *self._args)
+
+    def _reset(self):
+        self._init(ctypes.pointer(self._e), *self._args)
+        self._rejects = 0
 
     def predict(self, gyro_rate, dt):
+        try:
+            _finite('EKF.predict', gyro_rate, dt)
+        except NonFiniteInput:
+            self._rejects += 1
+            if self._rejects >= self.MAX_CONSECUTIVE_REJECTS:
+                self._reset()
+            return self.heading()
+        self._rejects = 0
         return float(self._predict(ctypes.pointer(self._e), float(gyro_rate), float(dt)))
 
     def update(self, measured_heading):
+        try:
+            _finite('EKF.update', measured_heading)
+        except NonFiniteInput:
+            self._rejects += 1
+            if self._rejects >= self.MAX_CONSECUTIVE_REJECTS:
+                self._reset()
+            return self.heading()
+        self._rejects = 0
         return float(self._update(ctypes.pointer(self._e), float(measured_heading)))
 
     def heading(self):
@@ -177,19 +226,24 @@ class EKF:
 
 def pair_gate_advanced(red_list, green_list, max_vert_tol=110.0):
     """Pasangkan buoy merah & hijau menggunakan algoritma Rust (adaptive vertical tolerance)."""
+    _finite('pair_gate_advanced', max_vert_tol)
     if not red_list or not green_list:
         return None, 0.0
     r_arr = (_D * (len(red_list) * 5))()
     for i, r in enumerate(red_list):
         b = r.get('box', (0,0,0,0))
         w, h = b[2] - b[0], b[3] - b[1]
-        r_arr[i*5:i*5+5] = [float(r['cx']), float(r['cy']), float(w), float(h), float(r.get('area', w*h))]
+        vals = [float(r['cx']), float(r['cy']), float(w), float(h), float(r.get('area', w*h))]
+        _finite('red_buoy', *vals)
+        r_arr[i*5:i*5+5] = vals
 
     g_arr = (_D * (len(green_list) * 5))()
     for j, g in enumerate(green_list):
         b = g.get('box', (0,0,0,0))
         w, h = b[2] - b[0], b[3] - b[1]
-        g_arr[j*5:j*5+5] = [float(g['cx']), float(g['cy']), float(w), float(h), float(g.get('area', w*h))]
+        vals = [float(g['cx']), float(g['cy']), float(w), float(h), float(g.get('area', w*h))]
+        _finite('green_buoy', *vals)
+        g_arr[j*5:j*5+5] = vals
 
     out_r = ctypes.c_int(-1)
     out_g = ctypes.c_int(-1)

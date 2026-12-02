@@ -22,30 +22,46 @@ from modules.navigator_backend import VisionOffboardNavigator
 
 # ------------------------------------------------------- Rust FFI safety
 def test_rust_ffi_safe_nan_inf_zero_negative():
-    assert math.isfinite(rc.normalize_angle(float("nan")))
-    assert math.isfinite(rc.normalize_angle(float("inf")))
-    assert math.isfinite(rc.normalize_angle(float("-inf")))
+    import pytest
+    # fail-silent diganti NonFiniteInput (item 7): wrapper harus menolak NaN/inf
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(rc.NonFiniteInput):
+            rc.normalize_angle(bad)
     assert math.isfinite(rc.normalize_angle(-3.14))
     assert math.isfinite(rc.normalize_angle(3.14))
 
-    assert math.isinf(rc.estimate_distance(float("inf"), 1.0, 350.0))
+    with pytest.raises(rc.NonFiniteInput):
+        rc.estimate_distance(float("inf"), 1.0, 350.0)
     assert math.isinf(rc.estimate_distance(0.0, 1.0, 350.0))
     assert math.isinf(rc.estimate_distance(50.0, 0.0, 350.0))
     assert math.isinf(rc.estimate_distance(50.0, 1.0, 0.0))
-    assert math.isinf(rc.estimate_distance(50.0, 1.0, float("nan")))
+    with pytest.raises(rc.NonFiniteInput):
+        rc.estimate_distance(50.0, 1.0, float("nan"))
 
     assert math.isfinite(rc.yaw_correction(-10.0, 0.0, 20.0, 350.0))
     assert math.isfinite(rc.yaw_correction(10.0, 0.0, 0.5, 350.0))
 
     assert rc.clamp(0.5, 0.8, 0.2) == 0.5
-    assert math.isfinite(rc.clamp(float("nan"), -1.0, 1.0))
+    with pytest.raises(rc.NonFiniteInput):
+        rc.clamp(float("nan"), -1.0, 1.0)
 
     red = [{"cx": 10.0, "cy": 50.0, "box": (9, 48, 11, 52), "area": 6.0}]
     green = [{"cx": 40.0, "cy": 55.0, "box": (38, 53, 42, 57), "area": 16.0}]
     pair, sep = rc.pair_gate_advanced(red, green, 0)
     assert isinstance(sep, float)
-    pair, sep = rc.pair_gate_advanced(red, green, float("nan"))
-    assert isinstance(sep, float)
+    with pytest.raises(rc.NonFiniteInput):
+        rc.pair_gate_advanced(red, green, float("nan"))
+
+
+def test_ekf_rejects_nan_and_auto_resets():
+    ekf = rc.EKF(process_noise=1e-3, meas_noise=0.05, init_heading=0.0)
+    h0 = ekf.heading()
+    h1 = ekf.predict(float("nan"), 0.1)  # ditolak, heading tak berubah
+    assert math.isfinite(h1)
+    for _ in range(rc.EKF.MAX_CONSECUTIVE_REJECTS):
+        ekf.predict(float("nan"), 0.1)
+    assert ekf._rejects < rc.EKF.MAX_CONSECUTIVE_REJECTS  # auto-reset terjadi
+    assert math.isfinite(ekf.heading())
 
 
 def test_rust_pair_gate_advanced_no_panic_edge():

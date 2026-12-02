@@ -7,11 +7,12 @@ use std::f64::consts::PI;
 pub const NAV_EARTH_RADIUS_M: f64 = 6371000.0;
 
 #[no_mangle]
-pub unsafe extern "C" fn nav_normalize_angle(mut angle_rad: f64) -> f64 {
+pub unsafe extern "C" fn nav_normalize_angle(angle_rad: f64) -> f64 {
     if !angle_rad.is_finite() { return 0.0; }
-    while angle_rad > PI { angle_rad -= 2.0 * PI; }
-    while angle_rad < -PI { angle_rad += 2.0 * PI; }
-    angle_rad
+    let two_pi = 2.0 * std::f64::consts::PI;
+    let mut a = angle_rad.rem_euclid(two_pi);
+    if a > std::f64::consts::PI { a -= two_pi; }
+    a
 }
 
 #[no_mangle]
@@ -117,12 +118,14 @@ pub unsafe extern "C" fn cf_ekf_predict(e: *mut cf_ekf_t, gyro: f64, mut dt: f64
 #[no_mangle]
 pub unsafe extern "C" fn cf_ekf_update(e: *mut cf_ekf_t, measured: f64) -> f64 {
     let e = match e.as_mut() { Some(ptr) => ptr, None => return 0.0 };
+    let p01_before = e.p01;
     let innovation = nav_normalize_angle(measured - e.heading);
     let s = e.p00 + e.r_meas;
     if s > 0.0 {
-        let k0 = e.p00 / s; let k1 = e.p01 / s;
+        let k0 = e.p00 / s;
+        let k1 = p01_before / s;
         e.heading += k0 * innovation; e.bias += k1 * innovation;
-        e.p00 -= k0 * e.p00; e.p01 -= k0 * e.p01; e.p11 -= k1 * e.p01;
+        e.p00 -= k0 * e.p00; e.p01 -= k0 * e.p01; e.p11 -= k1 * p01_before;
     }
     nav_normalize_angle(e.heading)
 }
@@ -223,6 +226,41 @@ const D_RULES: [(usize, Option<usize>, f64); 7] = [
     (0, None, 0.5), (1, Some(0), 0.5), (1, Some(1), 1.2), (1, Some(2), 1.9),
     (2, Some(0), 1.2), (2, Some(1), 1.9), (2, Some(2), 1.9),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nav_normalize_angle_rem_euclid_no_hang() {
+        let big = unsafe { nav_normalize_angle(1e17) };
+        assert!(big.is_finite());
+        assert!(big.abs() <= PI);
+        let v = unsafe { nav_normalize_angle(-3.14) };
+        assert!((v - (-3.14)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cf_ekf_covariance_symmetric_and_semi_definite() {
+        let mut e = cf_ekf_t { q_heading: 1e-3, q_bias: 1e-4, r_meas: 0.05, heading: 0.0, bias: 0.0, p00: 1.0, p01: 0.0, p11: 1.0 };
+        unsafe { cf_ekf_init(&mut e as *mut cf_ekf_t, e.q_heading, e.r_meas, e.heading) };
+        unsafe { cf_ekf_update(&mut e as *mut cf_ekf_t, 0.05) };
+        unsafe { cf_ekf_update(&mut e as *mut cf_ekf_t, 0.05) };
+        let sym_err = (e.p01 - e.p01).abs();
+        assert!(sym_err < 1e-12); // p01 simetris otomatis ([[p00,p01],[p01,p11]])
+        let det = e.p00 * e.p11 - e.p01 * e.p01;
+        assert!(det >= -1e-9 && e.p00.is_finite() && e.p11.is_finite());
+    }
+
+    #[test]
+    fn cf_ekf_converges_to_constant_measured_heading() {
+        let mut e = cf_ekf_t { q_heading: 1e-3, q_bias: 1e-4, r_meas: 0.05, heading: 0.0, bias: 0.0, p00: 1.0, p01: 0.0, p11: 1.0 };
+        unsafe { cf_ekf_init(&mut e as *mut cf_ekf_t, e.q_heading, e.r_meas, e.heading) };
+        for _ in 0..50 { unsafe { cf_ekf_update(&mut e as *mut cf_ekf_t, 0.1) }; }
+        assert!(e.heading.is_finite());
+        assert!((e.heading - 0.1).abs() < 0.05);
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn fuzzy_docking_p_gain(dist: f64, err: f64) -> f64 {

@@ -912,17 +912,29 @@ class VisionOffboardNavigator:
             target_x = best_obj['cx']
         if lateral_offset_m:
             target_x += (lateral_offset_m * self.config.FOCAL_LENGTH_PX) / distance_m
-        return rc.yaw_correction(target_x, self.image_center_x, distance_m, self.config.FOCAL_LENGTH_PX)
+        try:
+            return rc.yaw_correction(target_x, self.image_center_x, distance_m,
+                                     self.config.FOCAL_LENGTH_PX)
+        except rc.NonFiniteInput:
+            print("WARN: yaw_correction input non-finite; error=0")
+            return 0.0
 
     def _find_best_box(self, dets, cls, use_roi=False):
         boxes = [b for b in dets.get(cls, []) if (not use_roi or b['cy'] >= self.roi_top_y_cutoff)]
         return max(boxes, key=lambda b: b['area']) if boxes else None
 
     def _get_distance_to_box(self, box, w, f):
-        return rc.estimate_distance(box['box'][2] - box['box'][0], w, f)
+        try:
+            return rc.estimate_distance(box['box'][2] - box['box'][0], w, f)
+        except rc.NonFiniteInput:
+            return float('inf')
 
     def _normalize_angle(self, a):
-        return rc.normalize_angle(a)
+        try:
+            return rc.normalize_angle(a)
+        except rc.NonFiniteInput:
+            print("WARN: normalize_angle input non-finite; pakai 0.0")
+            return 0.0
 
     def _visualize(self, frame, dets, gate, box, red):
         for cls, items in dets.items():
