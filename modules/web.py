@@ -29,6 +29,40 @@ _PAGE = os.path.join(_WEB_DIR, "index.html")
 _FALLBACK = b"<h1>ASV</h1><p>web/index.html tidak ditemukan.</p>"
 
 
+class _LoopQueue:
+    """Bridges bus.publish() (thread visi) ke antrean asyncio milik event loop.
+
+    put_nowait() dipanggil dari thread lain, jadi wajib lewat
+    loop.call_soon_threadsafe(). Tidak pernah raise (drop-oldest saat penuh).
+    """
+
+    def __init__(self, loop, maxsize=8):
+        self._loop = loop
+        self.queue = asyncio.Queue(maxsize=maxsize)
+
+    def put_nowait(self, item):
+        def _put():
+            try:
+                self.queue.put_nowait(item)
+            except asyncio.QueueFull:
+                try: self.queue.get_nowait()
+                except asyncio.QueueEmpty: pass
+                try: self.queue.put_nowait(item)
+                except asyncio.QueueFull: pass
+        try:
+            self._loop.call_soon_threadsafe(_put)
+        except RuntimeError:
+            pass  # loop sudah ditutup
+
+    def get_nowait(self):
+        return None  # dipanggil bus hanya saat penuh; sudah ditangani di _put
+
+
+class _WsSub:
+    def __init__(self, loop, maxsize=8):
+        self.q = _LoopQueue(loop, maxsize)
+
+
 def _check_command(raw, token, last_cmd_ts, now):
     """Validasi command WS: ukuran, rate-limit, JSON, dan token. Tidak pernah raise.
 
@@ -83,40 +117,37 @@ async def serve():
     bus = hub.get_bus()
 
     async def handler(ws):
-        sub = bus.pubsub()
+        loop = asyncio.get_running_loop()
+        sub = _WsSub(loop)
+        bus.add_sub(sub)
         ws_remote = ws.remote_address
         last_cmd_ts = 0.0
-        recv_task = None
-        pub_task = None
-        try:
-            recv_task = asyncio.create_task(ws.recv())
-            while True:
-                pub_task = asyncio.create_task(asyncio.to_thread(sub.get_message, 0.25))
-                done, _ = await asyncio.wait({recv_task, pub_task},
-                                             return_when=asyncio.FIRST_COMPLETED)
-                if pub_task in done:
-                    msg = pub_task.result()
-                    if msg is not None:
-                        await ws.send(msg["data"])
-                else:
-                    pub_task.cancel()
 
-                if recv_task in done:
-                    raw = recv_task.result()
-                    payload, last_cmd_ts = _check_command(raw, ASV_CONTROL_TOKEN,
-                                                          last_cmd_ts, time.monotonic())
-                    if payload is not None:
-                        bus.publish("asv_commands", json.dumps(payload))
-                    elif raw:
-                        print(f"WARN: command WS ditolak dari {ws_remote}")
-                    recv_task = asyncio.create_task(ws.recv())
-        except Exception:
-            pass
+        async def sender():
+            while True:
+                item = await sub.q.queue.get()
+                data = item.get("data") if isinstance(item, dict) else item
+                if data is not None:
+                    await ws.send(data)
+
+        async def receiver():
+            nonlocal last_cmd_ts
+            async for raw in ws:
+                payload, last_cmd_ts = _check_command(raw, ASV_CONTROL_TOKEN,
+                                                      last_cmd_ts, time.monotonic())
+                if payload is not None:
+                    bus.publish("asv_commands", json.dumps(payload))
+                elif raw:
+                    print(f"WARN: command WS ditolak dari {ws_remote}")
+
+        tasks = {asyncio.create_task(sender()),
+                 asyncio.create_task(receiver())}
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            # satu recv() per koneksi; task sisa wajib dibatalkan agar tidak unhandled
-            for t in (recv_task, pub_task):
-                if t is not None and not t.done():
-                    t.cancel()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             bus.remove_sub(sub)
 
     for port in (WS_PORT, WS_PORT + 1):
