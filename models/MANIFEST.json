@@ -1,0 +1,46 @@
+{
+  "generated_at": "audit/p0-safety Fase 0",
+  "note": "output_shape diukur via cv2.dnn forward pada imgsz=320 (YOLO_INFERENCE_SIZE). Input model dinamis (1,3,H,W); N skala dengan imgsz: 320->2100, 416->3549, 640->8400. nc = channels-4. class_map tidak dapat disimpulkan dari weights -> null, perlu konfirmasi manusia.",
+  "models": [
+    {
+      "file": "models/best5.onnx",
+      "sha256": "bb1585e2cb5c27b3d3d65698c7fc7a9814f8958968e1fbe5fa20e5a0343ca33d",
+      "input_shape": [1, 3, "dynamic", "dynamic"],
+      "output_shape": [1, 6, 2100],
+      "nc": 2,
+      "class_map": null,
+      "source_dataset_version": null,
+      "notes": "config: GREEN_BALL_CLASS_ID=0, RED_BALL_CLASS_ID=1. Perlu konfirmasi manusia."
+    },
+    {
+      "file": "models/box_hijau.onnx",
+      "sha256": "50afa008cebc804bca85ff06f27ce8bf4f5723f3f5deb4e2abdd0210a0b493de",
+      "input_shape": [1, 3, "dynamic", "dynamic"],
+      "output_shape": [1, 7, 2100],
+      "nc": 3,
+      "class_map": null,
+      "source_dataset_version": null,
+      "notes": "nc=3 dari shape; config hanya memakai GREEN_BOX_CLASS_ID=0. Perlu konfirmasi manusia."
+    },
+    {
+      "file": "models/blue_box.onnx",
+      "sha256": "2b9f14deb3b5536f28c0a8b5c87ee47b55fb44657512407e8ae0502e778488a0",
+      "input_shape": [1, 3, "dynamic", "dynamic"],
+      "output_shape": [1, 5, 2100],
+      "nc": 1,
+      "class_map": null,
+      "source_dataset_version": null,
+      "notes": "config: BLUE_BOX_CLASS_ID=0. Perlu konfirmasi manusia."
+    },
+    {
+      "file": "models/red_box.onnx",
+      "sha256": "7e16ed491150dea64df52228ec5ca82313be5fff890e5deeef379cc9e9744d64",
+      "input_shape": [1, 3, "dynamic", "dynamic"],
+      "output_shape": [1, 5, 2100],
+      "nc": 1,
+      "class_map": null,
+      "source_dataset_version": null,
+      "notes": "config: RED_BOX_CLASS_ID=0. Perlu konfirmasi manusia."
+    }
+  ]
+}
