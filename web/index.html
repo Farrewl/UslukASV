@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ambater</title>
+<title>Aterolas</title>
 <link rel="stylesheet" href="vendor/leaflet.css"/>
 <style>
   :root{
@@ -65,11 +65,8 @@
   #nc .status-line{display:flex;align-items:center;gap:10px;margin-top:20px;font:500 13px var(--mono);color:var(--dim);letter-spacing:.02em}
   #nc .dot-pulse{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:pulse 1.8s infinite ease-in-out}
   @keyframes pulse{0%{transform:scale(0.8);opacity:0.5}50%{transform:scale(1.2);opacity:1}100%{transform:scale(0.8);opacity:0.5}}
-  #nc .manual-btn{margin-top:40px;padding:6px 12px;font:11px var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:4px;cursor:pointer;background:transparent;transition:all .2s}
-  #nc .manual-btn:hover{background:var(--panel2);color:var(--fg);border-color:var(--blue)}
   #nc .input-group{margin-top:15px;display:none;flex-direction:column;gap:8px;width:min(300px,80vw)}
   #nc.show-input .input-group{display:flex}
-  #nc.show-input .manual-btn{display:none}
   #nc input{padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;font-size:12px;font-family:var(--mono)}
   #nc .btn-connect{padding:8px;background:var(--blue);color:#fff;border:0;border-radius:4px;font-weight:600;cursor:pointer}
   @media(max-width:900px){body{flex-direction:column;overflow:auto}main{flex-direction:column;min-height:0}.stage{flex-direction:column}.video-panel{min-height:42vh}aside{flex:0 0 auto;width:100%}#url{display:none}.side-cam{width:160px;height:90px}}
@@ -78,7 +75,7 @@
 <body>
 <header id="hdr" hidden>
   <span id="dot"></span>
-  <h1>Ambater</h1>
+  <h1>Aterolas</h1>
   <span class="pill" id="navmode">NAV: —</span>
   <div id="hdr-right"><span id="clock">--:--:--</span><span id="url">-</span></div>
 </header>
@@ -88,10 +85,9 @@
     <img src="vendor/images/profile.webp" class="logo" alt="Aterkia">
     <div class="status-line">
       <div class="dot-pulse"></div>
-      <span id="nc-text">ATERKIA ASV — Menunggu Koneksi Sistem...</span>
+      <span id="nc-text">ATERKIA ASV — Menghubungkan...</span>
     </div>
   </div>
-  <button class="manual-btn" onclick="$('nc').classList.add('show-input')">Pengaturan Manual</button>
   <div class="input-group">
     <input id="wsurl" placeholder="ws://localhost:8765/" autocomplete="off" spellcheck="false">
     <button id="btn" class="btn-connect">Hubungkan</button>
@@ -147,7 +143,7 @@ const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 
 // --- konfigurasi tunnel permanen ---
-const DEFAULT_WS_URL = "wss://ws-aterkia.domain-anda.com";
+const DEFAULT_WS_URL = "wss://GANTI-DENGAN-LINK-TUNNEL-ANDA.trycloudflare.com";
 
 function getDefaultUrl() {
   if (qs.get("ws")) return qs.get("ws");
@@ -160,6 +156,7 @@ function getDefaultUrl() {
 }
 
 $("wsurl").value = getDefaultUrl();
+if (qs.get("setup") === "1") $("nc").classList.add("show-input");
 
 let ws = null, retry = null;
 let hasFrame = false, lastFrameAt = 0;
@@ -373,7 +370,7 @@ function setConnected(on, text) {
   $("cnt").hidden = !on;
 
   if (!on) {
-    $("nc-text").textContent = text || "ATERKIA ASV — Menunggu Koneksi Sistem...";
+    $("nc-text").textContent = text || "ATERKIA ASV — Menghubungkan...";
     $("v").hidden = true; hasFrame = false; showMainPlaceholder(true);
     curRoll = curPitch = curYaw = null;
     drawAttitude(null, null); drawCompass(null);
