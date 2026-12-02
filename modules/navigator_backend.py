@@ -53,8 +53,6 @@ class VisionOffboardNavigator:
 
         # --- safety / concurrency ---
         self.running = False
-        self.estop = threading.Event()
-        self._estop_sent = False
         self._cmd_lock = threading.Lock()
         self.cmd_thrust = 0.0
         self.cmd_yaw = 0.0
@@ -91,7 +89,6 @@ class VisionOffboardNavigator:
         self._batt_failsafe = False
         self._geofence_active = False
         self._geofence_ref = (None, None)
-        self._watchdog_kill = False
         self.current_nuc_signal_ms = 0
 
         # --- vision ---
@@ -149,7 +146,6 @@ class VisionOffboardNavigator:
             self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
             self._start_mav_forwarder()
 
-        self.command_thread = threading.Thread(target=self._redis_command_listener, daemon=True)
         self.signal_thread = threading.Thread(target=self._signal_monitor_loop, daemon=True)
         self.redis_publish_thread = threading.Thread(target=self._redis_publish_loop, daemon=True)
         self.redis_stop_event = threading.Event()
@@ -196,21 +192,10 @@ class VisionOffboardNavigator:
         self.armed = False
         print("Disarm dikirim ke Pixhawk")
 
-    def _estop_now(self):
-        if self._estop_sent:
-            return
-        self._estop_sent = True
-        with self._cmd_lock:
-            self.cmd_thrust = 0.0
-        for _ in range(5):
-            self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
-            time.sleep(0.02)
-        self._disarm()
-        print("E-STOP AKTIF: thrust=0, Pixhawk DISARM")
-
     def _yaw_to_quaternion(self, yaw):
+        # MAVLink SET_ATTITUDE_TARGET.q adalah (w, x, y, z).
         cy, sy = math.cos(yaw * 0.5), math.sin(yaw * 0.5)
-        return [0.0, 0.0, sy, cy]
+        return [cy, 0.0, 0.0, sy]
 
     def _prepare_for_offboard(self):
         if not self.master:
@@ -239,10 +224,6 @@ class VisionOffboardNavigator:
         while self.running:
             t0 = time.time()
             self._update_telemetry()
-            if self.estop.is_set() or self._watchdog_kill:
-                self._estop_now()
-                self.running = False
-                break
 
             # stale-link watchdog 2 s
             if time.time() - self.last_hb_rx > 2.0 and not self.failsafe_active:
@@ -353,11 +334,6 @@ class VisionOffboardNavigator:
                 self.current_groundspeed = float(msg.groundspeed)
             elif t == 'GPS_RAW_INT':
                 self.gps_fix, self.gps_sats = msg.fix_type, msg.satellites_visible
-            elif t == 'RC_CHANNELS':
-                ch = getattr(self.config, 'ESTOP_RC_CHANNEL', 0)
-                if ch and hasattr(msg, f'chan{ch}_raw'):
-                    if getattr(msg, f'chan{ch}_raw') > getattr(self.config, 'ESTOP_RC_THRESHOLD', 1500):
-                        self.estop.set()
             try:
                 msg = self.master.recv_match(blocking=False)
             except Exception:
@@ -403,7 +379,7 @@ class VisionOffboardNavigator:
 
         self.running = True
         self.last_hb_rx = time.time()
-        for th in (self.redis_publish_thread, self.signal_thread, self.command_thread):
+        for th in (self.redis_publish_thread, self.signal_thread):
             if not th.is_alive():
                 th.start()
         self.control_thread = threading.Thread(target=self._control_loop, daemon=True)
@@ -801,21 +777,6 @@ class VisionOffboardNavigator:
         finally:
             self._reconnecting = False
 
-    def _redis_command_listener(self):
-        while self.running and not self.redis_stop_event.is_set():
-            try:
-                cmd = self.redis_client.get_command(0.2)
-                if cmd:
-                    payload = cmd.get("data", cmd) if isinstance(cmd, dict) else cmd
-                    if isinstance(payload, str):
-                        payload = json.loads(payload)
-                    if isinstance(payload, dict) and \
-                            (payload.get("cmd") == "estop" or payload.get("estop")):
-                        print("E-STOP via WebSocket diterima")
-                        self.estop.set()
-            except Exception:
-                pass
-
     def _signal_monitor_loop(self):
         while self.running and not self.redis_stop_event.is_set():
             time.sleep(1.0)
@@ -856,7 +817,6 @@ class VisionOffboardNavigator:
     def stop(self):
         print("Navigator menerima stop...")
         self.running = False
-        self.estop.set()
 
     def _cleanup(self):
         if self._cleanup_done:
