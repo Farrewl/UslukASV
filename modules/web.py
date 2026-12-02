@@ -4,6 +4,10 @@ import http.server
 import os
 import socketserver
 import threading
+import json
+import hmac
+import secrets
+import time
 
 from . import hub
 
@@ -11,34 +15,50 @@ WS_HOST = "0.0.0.0"
 WS_PORT = 8765
 WEB_PORT = 8080
 
+# --- auth ---
+ASV_CONTROL_TOKEN = os.environ.get('ASV_CONTROL_TOKEN')
+if not ASV_CONTROL_TOKEN:
+    ASV_CONTROL_TOKEN = secrets.token_hex(16)
+    print(f"!!! ASV_CONTROL_TOKEN (GENERATED): {ASV_CONTROL_TOKEN} !!!")
+else:
+    print(f"--- ASV_CONTROL_TOKEN dimuat dari environment ---")
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_PAGE = os.path.join(os.path.dirname(_HERE), "web", "index.html")
+_WEB_DIR = os.path.join(os.path.dirname(_HERE), "web")
+_PAGE = os.path.join(_WEB_DIR, "index.html")
+_FALLBACK = b"<h1>ASV</h1><p>web/index.html tidak ditemukan.</p>"
 
-_FALLBACK = "<h1>ASV</h1><p>web/index.html tidak ditemukan.</p>"
 
+def _check_command(raw, token, last_cmd_ts, now):
+    """Validasi command WS: ukuran, rate-limit, JSON, dan token. Tidak pernah raise.
 
-def _page_bytes():
+    Mengembalikan (payload|None, new_last_cmd_ts). Token dibanding dengan
+    hmac.compare_digest agar aman terhadap timing side channel.
+    """
+    if not isinstance(raw, (str, bytes)) or not raw:
+        return None, last_cmd_ts
+    if len(raw) > 4096:
+        return None, last_cmd_ts
+    if now - last_cmd_ts < 0.5:
+        return None, last_cmd_ts
     try:
-        with open(_PAGE, "rb") as f:
-            return f.read()
-    except OSError:
-        return _FALLBACK.encode()
+        data = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        return None, last_cmd_ts
+    if not isinstance(data, dict):
+        return None, last_cmd_ts
+    if data.get("cmd") not in ("estop", "start", "set_origin"):
+        return None, last_cmd_ts
+    if not hmac.compare_digest(str(data.get("token", "")), token):
+        return None, last_cmd_ts
+    return data, now
 
 
 def _serve_http():
-    body = _page_bytes()
-
-    class H(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *a):
-            pass
+    class H(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=_WEB_DIR, **kwargs)
+        def log_message(self, *a): pass
 
     class S(socketserver.ThreadingTCPServer):
         allow_reuse_address = True
@@ -64,11 +84,29 @@ async def serve():
 
     async def handler(ws):
         sub = bus.pubsub()
+        ws_remote = ws.remote_address
+        last_cmd_ts = 0.0
         try:
             while True:
-                msg = await asyncio.to_thread(sub.get_message, 0.25)
-                if msg is not None:
-                    await ws.send(msg["data"])
+                recv_task = asyncio.create_task(ws.recv())
+                pub_task = asyncio.create_task(asyncio.to_thread(sub.get_message, 0.25))
+                done, _ = await asyncio.wait([recv_task, pub_task], return_when=asyncio.FIRST_COMPLETED)
+
+                if pub_task in done:
+                    msg = pub_task.result()
+                    if msg is not None:
+                        await ws.send(msg["data"])
+                else:
+                    pub_task.cancel()
+
+                if recv_task in done:
+                    raw = recv_task.result()
+                    payload, last_cmd_ts = _check_command(raw, ASV_CONTROL_TOKEN,
+                                                          last_cmd_ts, time.monotonic())
+                    if payload is not None:
+                        bus.publish("asv_commands", json.dumps(payload))
+                    elif raw:
+                        print(f"WARN: command WS ditolak dari {ws_remote}")
         except Exception:
             pass
         finally:
