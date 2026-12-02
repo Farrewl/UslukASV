@@ -1,6 +1,6 @@
 """tests/test_audit_dryrun.py — pengujian otomatis tanpa hardware air.
 
-Menguji: keselamatan FFI Rust, queue in-process hub, watchdog stale-link, E-stop.
+Menguji: keselamatan FFI Rust, queue in-process hub, watchdog stale-link.
 Tidak membutuhkan kamera, Pixhawk, atau jaringan.
 """
 import json
@@ -78,26 +78,11 @@ def test_hub_pubsub_drops_oldest_on_full_and_removes_sub():
     assert item is not None and item["data"] is not None
 
 
-# ------------------------------------------------------- control / watchdog / estop
-class _FakeMav:
-    def heartbeat_send(self, *a, **k): pass
-    def set_attitude_target_send(self, *a, **k): pass
-    def manual_control_send(self, *a, **k): pass
-    def command_long_send(self, *a, **k): pass
-
-class _FakeMaster:
-    def __init__(self):
-        self.mav = _FakeMav()
-        self.target_system = 241
-        self.target_component = 1
-        self.armed = False
-
+# ------------------------------------------------------- control / watchdog
 def _make_navigator(master=None):
     n = VisionOffboardNavigator.__new__(VisionOffboardNavigator)
     n.config = cfg.Config()
     n.running = True
-    n.estop = threading.Event()
-    n._estop_sent = False
     n._cmd_lock = threading.Lock()
     n.cmd_thrust = 0.3
     n.cmd_yaw = 0.0
@@ -116,8 +101,11 @@ def _make_navigator(master=None):
     n._batt_low_since = 0.0
     n._batt_failsafe = False
     n._geofence_active = False
-    n._geofence_ref = (None, None)
-    n._watchdog_kill = False
+    n.gps_fix = n.gps_sats = n.gps_eph = None
+    n.geofence = __import__('modules.navigator_backend', fromlist=['Geofence']).Geofence([])
+    n.staleness = __import__('modules.navigator_backend', fromlist=['Staleness']).Staleness()
+    n._geofence_origin = None
+    n._geofence_logged_status = None
     n.current_voltage = 12.0
     n.current_battery_pct = 90.0
     n.current_lat = n.current_lon = None
@@ -146,30 +134,6 @@ def test_stale_link_triggers_failsafe():
     assert elapsed < 5.0
 
 
-def test_estop_within_one_second():
-    n = _make_navigator(master=_FakeMaster())
-    n.estop.set()
-    t0 = time.time()
-    n._estop_now()
-    elapsed = time.time() - t0
-    assert n._estop_sent is True
-    with n._cmd_lock:
-        assert n.cmd_thrust == 0.0
-    assert elapsed < 1.0
-    n.estop.clear()
-    n._estop_sent = False
-
-
-def test_estop_via_control_loop():
-    n = _make_navigator(master=_FakeMaster())
-    n.estop.set()
-    n = _run_control(n, seconds=3.0)
-    assert n.estop.is_set()
-    with n._cmd_lock:
-        assert n.cmd_thrust == 0.0
-    assert n._estop_sent is True
-
-
 if __name__ == "__main__":
     import traceback
     tests = [
@@ -177,8 +141,6 @@ if __name__ == "__main__":
         test_rust_pair_gate_advanced_no_panic_edge,
         test_hub_pubsub_drops_oldest_on_full_and_removes_sub,
         test_stale_link_triggers_failsafe,
-        test_estop_within_one_second,
-        test_estop_via_control_loop,
     ]
     failed = 0
     for t in tests:

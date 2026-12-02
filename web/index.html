@@ -74,7 +74,6 @@
   <span id="dot"></span>
   <h1>Ambater</h1>
   <span class="pill" id="navmode">NAV: —</span>
-  <button id="btn-estop" style="background:#cf222e;color:#fff;border:0;border-radius:3px;padding:3px 8px;font:bold 11px var(--mono);cursor:pointer;margin-left:8px">E-STOP</button>
   <div id="hdr-right"><span id="clock">--:--:--</span><span id="url">-</span></div>
 </header>
 
@@ -350,13 +349,6 @@ setInterval(() => {
 window.addEventListener('resize', () => { drawAttitude(curRoll, curPitch); drawCompass(curYaw); });
 
 $("btn").onclick = () => connect($("wsurl").value.trim());
-$("btn-estop").onclick = () => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    if (confirm("AKTIFKAN EMERGENCY STOP?")) {
-      ws.send(JSON.stringify({cmd: "estop"}));
-    }
-  }
-};
 $("wsurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn").click(); });
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("id-ID"); }, 1000);
 drawAttitude(null, null); drawCompass(null);

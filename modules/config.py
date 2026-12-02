@@ -18,14 +18,16 @@ class Config:
                 print(f"PERINGATAN: Gagal membaca {TUNING_FILE}. Menggunakan nilai default. Error: {e}")
         
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
-        self.CAMERA_INDEX = 0
+        self.CAMERA_INDEX = 2
         self.WAYPOINT_PHOTO_DIR = CAPTURES_DIR
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
-        self.CAMERA_MIRROR = True  # kamera TIDAK di-mirror (flip horizontal)
+        self.CAMERA_MIRROR = saved_params.get('CAMERA_MIRROR', False)  # kamera TIDAK di-mirror (flip horizontal)
         self.AUTONOMOUS_NAV = True  # True = navigasi otonom berbasis visual (tidak tergantung GPS/waypoint)
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
+        self.GEOFENCE_POLYGON_ENU = saved_params.get('GEOFENCE_POLYGON_ENU', [])  # list [x, y] ENU meter relative to first fix
+        self.ASV_ALLOW_NO_GEOFENCE = os.environ.get('ASV_ALLOW_NO_GEOFENCE', '0').lower() in ('1', 'true', 'yes')
         self.VIDEO_HZ = 15
         self.SERIAL_PORT = os.environ.get('ASV_MAVLINK', 'auto')
         self.BAUD_RATE = int(os.environ.get('ASV_BAUD', '0')) or None  # None = auto 115200/57600/921600/460800
@@ -61,8 +63,6 @@ class Config:
         self.THRUST_VALUE = saved_params.get('THRUST_VALUE', 0.9)
         self.TRANSITION_DURATION_S = saved_params.get('TRANSITION_DURATION_S', 0.5)
         self.GEOFENCE_WIDTH_METERS = saved_params.get('GEOFENCE_WIDTH_METERS', 1.0)
-        self.ESTOP_RC_CHANNEL = saved_params.get('ESTOP_RC_CHANNEL', 0)
-        self.ESTOP_RC_THRESHOLD = saved_params.get('ESTOP_RC_THRESHOLD', 1500)
         self.BATTERY_MIN_V = saved_params.get('BATTERY_MIN_V', 10.5)
         self.BATTERY_MIN_PCT = saved_params.get('BATTERY_MIN_PCT', 20.0)
         self.BATTERY_HOLD_S = saved_params.get('BATTERY_HOLD_S', 3.0)

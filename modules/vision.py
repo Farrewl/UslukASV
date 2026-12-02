@@ -75,11 +75,9 @@ class OnnxYOLO:
         arr = np.squeeze(np.asarray(out))
         if arr.ndim == 1:
             return [_Result([])]
-        # bentuk ONNX bisa [1, N, 6] atau [1, 6, N]; normalisasi ke (N, 6+)
-        if arr.shape[0] < arr.shape[1] and arr.shape[1] >= 6 and arr.shape[0] < 6:
+        # bentuk ONNX bisa [1, N, 6] atau [1, 6, N]; pastikan bentuk (N,6)
+        if arr.shape[0] == 6 and arr.shape[1] != 6:
             arr = arr.T
-        elif arr.shape[0] == arr.shape[1] == 6:
-            arr = arr.T  # asumsi [6, N]
         if arr.ndim != 2 or arr.shape[1] < 5:
             return [_Result([])]
 

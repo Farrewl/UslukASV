@@ -1,8 +1,6 @@
 """hub.py — pengganti Redis in-process untuk telemetri & perintah web."""
-import json
 import queue
 import threading
-
 
 class _PubSub:
     def __init__(self, bus):
@@ -19,14 +17,10 @@ class _PubSub:
         except queue.Empty:
             return None
 
-    def get_command(self, timeout=0.1):
-        return self.bus.get_command(timeout=timeout)
-
 
 class InProcessBus:
     def __init__(self):
         self.subs = []
-        self.cmd_q = queue.Queue()
         self._lock = threading.Lock()
         self.latest_telemetry = None
         self.latest_vision = None
@@ -58,15 +52,6 @@ class InProcessBus:
 
     def pubsub(self):
         return _PubSub(self)
-
-    def get_command(self, timeout=0.1):
-        try:
-            return self.cmd_q.get(timeout=timeout)
-        except queue.Empty:
-            return None
-
-    def push_command(self, cmd_dict):
-        self.cmd_q.put({"type": "message", "channel": "asv_commands", "data": json.dumps(cmd_dict)})
 
     def close(self):
         pass

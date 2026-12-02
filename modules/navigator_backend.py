@@ -37,6 +37,135 @@ WAYPOINTS = []
 TUNING_FILE = cfg.TUNING_FILE
 
 
+class Geofence:
+    """Poligon arena ENU lokal (meter), pur dan dapat diuji tanpa GPS/Pixhawk.
+
+    Origin = fix GPS pertama yang lolos gating; posisi dinyatakan sebagai
+    perpindahan ENU (x=east, y=north) dari origin. Tanpa latch permanen.
+    """
+
+    GPS_MIN_FIX_TYPE = 3
+    GPS_MIN_SATS = 6
+    GPS_MAX_EPH_M = 2.0
+    OUTSIDE_HYSTERESIS_M = 0.5
+
+    def __init__(self, polygon_enu):
+        self.polygon_enu = [(float(p[0]), float(p[1])) for p in (polygon_enu or [])]
+        self.gps_ok = False
+        self.gps_fix_type = 0
+        self.gps_sats = 0
+        self.gps_eph_m = None
+        self.inside = False
+        self.outside = False
+        self.status = "UNKNOWN"
+        self._outside_since = None
+        self._last_in_dist = 0.0
+
+    def set_gps(self, fix_type, sats, eph_m=None):
+        self.gps_fix_type = fix_type
+        self.gps_sats = sats
+        self.gps_eph_m = eph_m
+        self.gps_ok = bool(
+            fix_type >= self.GPS_MIN_FIX_TYPE
+            and sats >= self.GPS_MIN_SATS
+            and (eph_m is None or eph_m <= self.GPS_MAX_EPH_M)
+        )
+
+    def _point_in_polygon(self, x, y):
+        poly = self.polygon_enu
+        n = len(poly)
+        if n < 3:
+            return False
+        inside_flag = False
+        j = n - 1
+        for i in range(n):
+            xi, yi = poly[i]
+            xj, yj = poly[j]
+            if ((yi > y) != (yj > y)) and (
+                x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi
+            ):
+                inside_flag = not inside_flag
+            j = i
+        return inside_flag
+
+    def evaluate(self, enu_x, enu_y):
+        """enu_x/enu_y: posisi ENU (meter) dari origin arena (pertama kali valid)."""
+        if not self.gps_ok or len(self.polygon_enu) < 3:
+            self.status = "UNKNOWN"
+            self.inside = False
+            self.outside = False
+            return self.status
+        in_arena = self._point_in_polygon(float(enu_x), float(enu_y))
+        dist = math.hypot(float(enu_x), float(enu_y))
+        if in_arena:
+            self.inside = True
+            self.outside = False
+            self._outside_since = None
+            self.status = "OK"
+            self._last_in_dist = dist
+        else:
+            if self.inside and dist > self._last_in_dist + self.OUTSIDE_HYSTERESIS_M:
+                self.inside = False
+                self.outside = True
+                self._outside_since = time.monotonic()
+                self.status = "GEOFENCE"
+            elif not self.inside:
+                self.outside = True
+                if self._outside_since is None:
+                    self._outside_since = time.monotonic()
+                self.status = "GEOFENCE"
+        return self.status
+
+
+class Staleness:
+    """Deteksi frame kamera tua berdasarkan waktu monotonic.
+
+    Dipakai untuk mencegah kapal maju buta saat kamera putus: frame segar
+    di-`mark_frame(True)`, frame gagal memakai umur frame terakhir.
+    """
+    def __init__(self, frame_ttl_s=0.5, cache_ttl_s=0.4):
+        self.frame_ttl_s = frame_ttl_s
+        self.cache_ttl_s = cache_ttl_s
+        self._last_frame_t = time.monotonic()
+        self.fault = False
+        self._logged_fault = False
+        self._cache = {}
+        self._cache_ts = 0.0
+
+    def mark_frame(self, valid):
+        now = time.monotonic()
+        if valid:
+            self._last_frame_t = now
+            if self.fault:
+                self.fault = False
+                self._logged_fault = False
+                print("Kamera pulih: keluar CAM_FAULT")
+            return True
+        if now - self._last_frame_t > self.frame_ttl_s:
+            self.fault = True
+            if not self._logged_fault:
+                self._logged_fault = True
+                print("WARN: kamera mati (CAM_FAULT): thrust=0")
+        return False
+
+    @property
+    def is_fresh(self):
+        return (time.monotonic() - self._last_frame_t) <= self.frame_ttl_s
+
+    def set_cache(self, detections):
+        self._cache = detections
+        self._cache_ts = time.monotonic()
+
+    def get_cache(self):
+        if time.monotonic() - self._cache_ts > self.cache_ttl_s:
+            return {}
+        return self._cache
+
+    def clear_cache(self):
+        self._cache = {}
+        self._cache_ts = 0.0
+
+
 class VisionOffboardNavigator:
     def __init__(self, config):
         self.config = config
@@ -46,6 +175,7 @@ class VisionOffboardNavigator:
 
         self.cap = None
         self.flip_camera = getattr(config, 'CAMERA_MIRROR', False)
+        print(f"CAMERA_MIRROR efektif: {self.flip_camera}")
         self.master = None
         self.current_state = "VISION_NAV"
         self.task_timer = time.time()
@@ -88,7 +218,10 @@ class VisionOffboardNavigator:
         self._batt_low_since = 0.0
         self._batt_failsafe = False
         self._geofence_active = False
-        self._geofence_ref = (None, None)
+        self.gps_eph = None
+        self.geofence = Geofence(getattr(self.config, 'GEOFENCE_POLYGON_ENU', []))
+        self._geofence_origin = None
+        self._geofence_logged_status = None
         self.current_nuc_signal_ms = 0
 
         # --- vision ---
@@ -100,6 +233,8 @@ class VisionOffboardNavigator:
         self._gate_passed = False
         self.frame_counter = 0
         self.last_detections = {}
+        self.staleness = Staleness(frame_ttl_s=getattr(self.config, 'CAM_STALE_S', 0.5),
+                                   cache_ttl_s=getattr(self.config, 'CAM_DETECT_CACHE_S', 0.4))
         self._det_hold = 0
         self.last_stream_time = 0
         self._last_stream_t = 0.0
@@ -275,17 +410,40 @@ class VisionOffboardNavigator:
                 print("FAILSAFE BATERAI: thrust=0 (hold 3 s terpenuhi)")
 
     def _check_geofence(self):
+        g = self.geofence
+        g.set_gps(self.gps_fix or 0, self.gps_sats or 0, self.gps_eph)
         if self.current_lat is None or self.current_lon is None:
+            self._geofence_active = False
+            self._log_geofence_status("UNKNOWN")
             return
-        ref_lat, ref_lon = getattr(self, '_geofence_ref', (None, None))
-        if ref_lat is None:
-            self._geofence_ref = (self.current_lat, self.current_lon)
+        if not g.gps_ok:
+            self._geofence_active = False
+            self._log_geofence_status("UNKNOWN")
             return
-        limit_m = getattr(self.config, 'GEOFENCE_WIDTH_METERS', 2.0)
-        dist, _ = rc.distance_bearing(ref_lat, ref_lon, self.current_lat, self.current_lon)
-        self._geofence_active = dist > limit_m
-        if self._geofence_active:
-            print(f"GEOFENCE: keluar koridor {dist:.1f}m > {limit_m:.1f}m")
+        if self._geofence_origin is None:
+            self._geofence_origin = (self.current_lat, self.current_lon)
+            g.evaluate(0.0, 0.0)
+            self._geofence_active = g.outside
+            self._log_geofence_status(g.status)
+            return
+        ref_lat, ref_lon = self._geofence_origin
+        dist, bearing = rc.distance_bearing(ref_lat, ref_lon, self.current_lat, self.current_lon)
+        # ENU: x = east, y = north (bearing diukur dari utara ke timur)
+        g.evaluate(dist * math.sin(bearing), dist * math.cos(bearing))
+        self._geofence_active = g.outside
+        self._log_geofence_status(g.status, dist)
+
+    def _log_geofence_status(self, status, dist=None):
+        if status == self._geofence_logged_status:
+            return
+        self._geofence_logged_status = status
+        if status == "GEOFENCE":
+            extra = f" ({dist:.1f} m dari origin)" if dist is not None else ""
+            print(f"WARN GEOFENCE: di luar poligon arena{extra}; thrust=0")
+        elif status == "UNKNOWN":
+            print("WARN GEOFENCE: GPS tidak lolos gating; status UNKNOWN (nav vision tetap jalan)")
+        elif status == "OK":
+            print("GEOFENCE: di dalam arena")
 
     # ============================================================ telemetry
     def _update_telemetry(self):
@@ -334,6 +492,8 @@ class VisionOffboardNavigator:
                 self.current_groundspeed = float(msg.groundspeed)
             elif t == 'GPS_RAW_INT':
                 self.gps_fix, self.gps_sats = msg.fix_type, msg.satellites_visible
+                eph_cm = getattr(msg, 'eph', 0)
+                self.gps_eph = (eph_cm / 100.0) if eph_cm and eph_cm > 0 else None
             try:
                 msg = self.master.recv_match(blocking=False)
             except Exception:
@@ -358,6 +518,7 @@ class VisionOffboardNavigator:
             "voltage": self.current_voltage, "battery_pct": self.current_battery_pct,
             "groundspeed": self.current_groundspeed,
             "gps_fix": self.gps_fix, "gps_sats": self.gps_sats,
+            "geofence": self.geofence.status if self.geofence else "UNKNOWN",
             "mavlink": self.mav_link, "armed": self.armed, "mode": self.flight_mode,
             "signal_ms": self.current_nuc_signal_ms,
         }
@@ -369,6 +530,12 @@ class VisionOffboardNavigator:
     def run(self, data_signal):
         if not getattr(self, "vision_ok", True):
             print("FATAL: model visi gagal dimuat; menolak start navigasi.")
+            self._cleanup()
+            return
+        if not getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False) and \
+                len(getattr(self, 'geofence', Geofence([])).polygon_enu) < 3:
+            print("FATAL: poligon geofence belum dikonfigurasi (config GEOFENCE_POLYGON_ENU). Arm ditolak.")
+            print("  Isi poligon arena (list [x, y] ENU meter) atau set ASV_ALLOW_NO_GEOFENCE=1 dengan sadar.")
             self._cleanup()
             return
         print("Mempersiapkan mode Offboard...")
@@ -403,6 +570,7 @@ class VisionOffboardNavigator:
                 self._fps = 30.0 / max(dt, 0.0001)
 
                 ret, frame_high_res = self.cap.read() if self.cap else (False, None)
+                fresh = self.staleness.mark_frame(ret)
                 if not ret:
                     self._main_read_fail += 1
                     if self._main_read_fail >= 30:
@@ -413,8 +581,11 @@ class VisionOffboardNavigator:
                             self.config.CAMERA_INDEX, self.config.FRAME_WIDTH,
                             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS)
                         self._main_read_fail = 0
-                    frame = np.zeros((self.processing_height, self.processing_width, 3), np.uint8)
-                    time.sleep(0.1)
+                    if not fresh:
+                        frame = np.zeros((self.processing_height, self.processing_width, 3), np.uint8)
+                        time.sleep(0.1)
+                    else:
+                        frame = cv2.resize(frame_high_res, (self.processing_width, self.processing_height))
                 else:
                     self._main_read_fail = 0
                     if self.flip_camera:
@@ -440,9 +611,14 @@ class VisionOffboardNavigator:
                 if "BLUE" in self.current_state: model = self.blue_box_model
                 detections = self._detect_objects(frame, model)
 
-                # ---- state timeout ----
+                # ---- state timeout / camera fault ----
                 search_states = {"GATE_SEARCH", "APPROACH_BOX_SEARCH", "APPROACH_BLUE_BOX_SEARCH", "APPROACH_RED_BOX_SEARCH"}
-                if self.current_state in search_states and \
+                if getattr(self, 'staleness', None) is not None and self.staleness.fault:
+                    thrust = 0.0
+                    print_status = "CAM_FAULT"
+                    self.staleness.clear_cache()
+                    self.last_detections = {}
+                elif self.current_state in search_states and \
                         time.time() - self.state_started_at > getattr(self.config, 'SEARCH_TIMEOUT_S', 30.0):
                     print(f"TIMEOUT state {self.current_state} → netral")
                     thrust = 0.0
@@ -619,7 +795,7 @@ class VisionOffboardNavigator:
     def _detect_objects(self, frame, model):
         self.frame_counter += 1
         if self.frame_counter % (self.config.YOLO_FRAME_SKIP + 1) != 0:
-            return self.last_detections
+            return self.staleness.get_cache()
         if not model:
             return {}
         results = model(frame, imgsz=self.config.YOLO_INFERENCE_SIZE, conf=self.config.YOLO_CONF)
@@ -642,9 +818,10 @@ class VisionOffboardNavigator:
                      'box': (x1, y1, x2, y2), 'area': w * h, 'conf': conf})
         if not detections and self._det_hold < self.config.DETECTION_HOLD_FRAMES:
             self._det_hold += 1
-            return self.last_detections
+            return self.staleness.get_cache()
         self._det_hold = 0
         self.last_detections = detections
+        self.staleness.set_cache(detections)
         return detections
 
     def _find_best_gate(self, dets):

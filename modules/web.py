@@ -1,7 +1,6 @@
 """web.py — WebSocket telemetri + server statis dashboard (web/index.html)."""
 import asyncio
 import http.server
-import json
 import os
 import socketserver
 import threading
@@ -66,20 +65,10 @@ async def serve():
     async def handler(ws):
         sub = bus.pubsub()
         try:
-            async def sender():
-                while True:
-                    msg = await asyncio.to_thread(sub.get_message, 0.25)
-                    if msg is not None:
-                        await ws.send(msg["data"])
-
-            async def receiver():
-                async for raw in ws:
-                    try:
-                        bus.push_command(json.loads(raw))
-                    except Exception:
-                        continue
-
-            await asyncio.gather(sender(), receiver())
+            while True:
+                msg = await asyncio.to_thread(sub.get_message, 0.25)
+                if msg is not None:
+                    await ws.send(msg["data"])
         except Exception:
             pass
         finally:
