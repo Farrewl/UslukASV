@@ -3,13 +3,18 @@
 Langkah-langkah untuk menjalankan dashboard monitoring secara online dan otomatis terhubung ke kapal.
 
 ## 1. Persiapan Aset Web
-1. Pastikan file logo `profile.webp` berada di dalam folder `web/`.
-2. Jika file belum ada, letakkan file gambar (format WebP direkomendasikan) dengan nama `profile.webp` di: `/home/ibnu/Downloads/URDC/uslukV2/web/profile.webp`.
+1. Logo standby: `web/profile.webp` (sudah ada di repo). Cadangan: `web/vendor/images/profile.webp`.
+2. Statis murni — tanpa CDN, tanpa font eksternal; aman dipakai offline.
 
 ## 2. Deploy ke Vercel (Static Site)
-Dashboard dapat diakses dari mana saja tanpa harus menyalakan server Python di laptop juri.
+Dashboard dapat diakses dari mana saja tanpa menyalakan server Python di laptop juri.
 
-1. **Push ke GitHub**: Pastikan commit terbaru sudah di-push ke branch `dev/ibnu`.
+1. **Push ke GitHub**:
+   ```bash
+   git push origin dev/ibnu              # repo tim (asv_backend)
+   git push public dev/ibnu:main         # repo pribadi (UslukASV)
+   ```
+   Jangan push ke `main` di `asv_backend` (lihat `CLAUDE.md`).
 2. **Konek ke Vercel**:
    - Buka [vercel.com](https://vercel.com), buat project baru, dan impor repository `asv_backend`.
    - **Root Directory**: Ubah menjadi `web`.
@@ -51,7 +56,7 @@ Agar dashboard di internet bisa menghubungi NUC di dalam jaringan lokal kapal (m
 ## 4. Cara Menjalankan Sistem
 1. Jalankan tunnel di kapal.
 2. Jalankan `./run.sh` (program navigasi).
-3. Buka URL Vercel di browser laptop juri. Dashboard akan otomatis tersambung ketika data pertama diterima.
+3. Buka URL Vercel di browser laptop juri. Dashboard otomatis tersambung setelah data pertama diterima.
 
 ---
-*Tips: Jika ingin URL WebSocket berbeda tanpa ganti kode, juri bisa menambah parameter: `https://asv.vercel.app/?ws=wss://alamat-lain.com`*
+*Tips: URL WebSocket lain bisa dipaksa lewat parameter `?ws=wss://alamat-lain.com`. Modal setup manual: tambahkan `?setup=1`, Ctrl+K, atau 5× klik logo.*
