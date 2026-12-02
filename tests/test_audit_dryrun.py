@@ -104,6 +104,10 @@ def _make_navigator(master=None):
     n.gps_fix = n.gps_sats = n.gps_eph = None
     n.geofence = __import__('modules.navigator_backend', fromlist=['Geofence']).Geofence([])
     n.staleness = __import__('modules.navigator_backend', fromlist=['Staleness']).Staleness()
+    n.state = "RUNNING"
+    n.start_requested = threading.Event()
+    n._cmd_thread = None
+    n.redis_client = None
     n._geofence_origin = None
     n._geofence_logged_status = None
     n.current_voltage = 12.0
@@ -124,7 +128,7 @@ def _run_control(n, seconds=3.0):
 
 def test_stale_link_triggers_failsafe():
     n = _make_navigator()
-    n.last_hb_rx = time.time() - 5.0  # heartbeat > 2 s tidak masuk
+    n.last_hb_rx = time.monotonic() - 5.0  # heartbeat > 2 s tidak masuk
     started = time.time()
     n = _run_control(n)
     elapsed = time.time() - started

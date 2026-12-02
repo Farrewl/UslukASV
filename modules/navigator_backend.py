@@ -140,13 +140,13 @@ class Staleness:
                 self.fault = False
                 self._logged_fault = False
                 print("Kamera pulih: keluar CAM_FAULT")
-            return True
         if now - self._last_frame_t > self.frame_ttl_s:
             self.fault = True
             if not self._logged_fault:
                 self._logged_fault = True
                 print("WARN: kamera mati (CAM_FAULT): thrust=0")
-        return False
+            return False
+        return True
 
     @property
     def is_fresh(self):
@@ -179,7 +179,7 @@ class VisionOffboardNavigator:
         self.master = None
         self.current_state = "VISION_NAV"
         self.task_timer = time.time()
-        self.state_started_at = time.time()
+        self.state_started_at = time.monotonic()
 
         # --- safety / concurrency ---
         self.running = False
@@ -188,7 +188,7 @@ class VisionOffboardNavigator:
         self.cmd_yaw = 0.0
         self.cmd_status = "INIT"
         self.failsafe_active = False
-        self.last_hb_rx = time.time()
+        self.last_hb_rx = time.monotonic()
         self._last_hb_tx = 0.0
         self._reconnecting = False
         self._cleanup_done = False
@@ -243,7 +243,7 @@ class VisionOffboardNavigator:
         # --- control ---
         self.yaw_pid = rc.PID(kp=1.0, ki=0.0, kd=0.05, output_limit=0.8)
         self.ekf = rc.EKF(init_heading=0.0)
-        self.last_ekf_t = time.time()
+        self.last_ekf_t = time.monotonic()
         self.last_mav_retry = 0.0
         self.forwarder = None
         self.ui_info = {}
@@ -357,17 +357,21 @@ class VisionOffboardNavigator:
 
     def _control_loop(self):
         while self.running:
-            t0 = time.time()
+            t0 = time.monotonic()
             self._update_telemetry()
 
             # stale-link watchdog 2 s
-            if time.time() - self.last_hb_rx > 2.0 and not self.failsafe_active:
+            if time.monotonic() - self.last_hb_rx > 2.0 and not self.failsafe_active:
                 self.failsafe_active = True
                 print("FAILSAFE: telemetri Pixhawk terputus > 2 s")
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 self._disarm()
-            elif time.time() - self.last_hb_rx <= 2.0 and self.failsafe_active:
+                # FAULT permanen: tidak ada re-arm otomatis, tunggu command operator.
+                self.state = "FAULT"
+                self.running = False
+                break
+            elif time.monotonic() - self.last_hb_rx <= 2.0 and self.failsafe_active:
                 print("Telemetri pulih, failsafe dilepas")
                 self.failsafe_active = False
 
@@ -390,7 +394,7 @@ class VisionOffboardNavigator:
                 if t0 - self._last_hb_tx >= 1.0:
                     self._send_heartbeat()
                     self._last_hb_tx = t0
-            time.sleep(max(0.0, 1.0 / 30.0 - (time.time() - t0)))
+            time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - t0)))
 
     def _check_battery_failsafe(self):
         v, pct = self.current_voltage, self.current_battery_pct
@@ -399,12 +403,12 @@ class VisionOffboardNavigator:
         low = (v is not None and v < getattr(self.config, 'BATTERY_MIN_V', 10.5)) or \
               (pct is not None and pct < getattr(self.config, 'BATTERY_MIN_PCT', 20.0))
         if low and not self._batt_low_since:
-            self._batt_low_since = time.time()
+            self._batt_low_since = time.monotonic()
         elif not low:
             self._batt_low_since = 0.0
             self._batt_failsafe = False
         elif low and self._batt_low_since and \
-                time.time() - self._batt_low_since >= getattr(self.config, 'BATTERY_HOLD_S', 3.0):
+                time.monotonic() - self._batt_low_since >= getattr(self.config, 'BATTERY_HOLD_S', 3.0):
             if not self._batt_failsafe:
                 self._batt_failsafe = True
                 print("FAILSAFE BATERAI: thrust=0 (hold 3 s terpenuhi)")
@@ -464,15 +468,15 @@ class VisionOffboardNavigator:
             if t == 'ATTITUDE':
                 self.last_attitude_msg = msg
                 if self.ekf:
-                    dt = min(0.2, max(0.001, time.time() - self.last_ekf_t))
-                    self.last_ekf_t = time.time()
+                    dt = min(0.2, max(0.001, time.monotonic() - self.last_ekf_t))
+                    self.last_ekf_t = time.monotonic()
                     self.ekf.predict(msg.yawspeed, dt)
                     self.ekf.update(msg.yaw)
                     self.current_yaw_rad = self.ekf.heading()
             elif t == 'GLOBAL_POSITION_INT':
                 self.current_lat, self.current_lon = msg.lat / 1e7, msg.lon / 1e7
             elif t == 'HEARTBEAT':
-                self.last_hb_rx = time.time()
+                self.last_hb_rx = time.monotonic()
                 self.armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
                 try: self.flight_mode = mavutil.mode_string_v10(msg)
                 except Exception: self.flight_mode = str(msg.custom_mode)
@@ -503,7 +507,7 @@ class VisionOffboardNavigator:
                 break
 
     def _publish_telemetry(self):
-        now = time.time()
+        now = time.monotonic()
         if now - self._last_telem_t < 0.2:
             return
         self._last_telem_t = now
@@ -519,6 +523,7 @@ class VisionOffboardNavigator:
             "groundspeed": self.current_groundspeed,
             "gps_fix": self.gps_fix, "gps_sats": self.gps_sats,
             "geofence": self.geofence.status if self.geofence else "UNKNOWN",
+            "fsm_state": getattr(self, 'state', 'UNKNOWN'),
             "mavlink": self.mav_link, "armed": self.armed, "mode": self.flight_mode,
             "signal_ms": self.current_nuc_signal_ms,
         }
@@ -538,17 +543,55 @@ class VisionOffboardNavigator:
             print("  Isi poligon arena (list [x, y] ENU meter) atau set ASV_ALLOW_NO_GEOFENCE=1 dengan sadar.")
             self._cleanup()
             return
-        print("Mempersiapkan mode Offboard...")
-        if not self._prepare_for_offboard():
-            print("FATAL: gagal masuk OFFBOARD/ARM; menolak start.")
-            self._cleanup()
-            return
-
+        print("Menunggu command start (token) atau ASV_AUTOSTART=1 ...")
         self.running = True
-        self.last_hb_rx = time.time()
+        self.last_hb_rx = time.monotonic()
         for th in (self.redis_publish_thread, self.signal_thread):
             if not th.is_alive():
                 th.start()
+        self.state = "DISARMED"
+        if self.redis_client:
+            self._cmd_thread = threading.Thread(target=self._ws_command_loop, daemon=True)
+            self._cmd_thread.start()
+        autostart = os.environ.get('ASV_AUTOSTART', '0').lower() in ('1', 'true', 'yes')
+        while self.running and self.state == "DISARMED":
+            self._publish_telemetry()
+            if autostart or self.start_requested.is_set():
+                break
+            time.sleep(0.2)
+        if not self.running:
+            self.state = "FAULT"
+            print("FATAL: tidak ada command start; cleanup tanpa arm.")
+            self._cleanup()
+            return
+
+        # READY: telemetri + kamera + geofence harus valid sebelum arm
+        self.state = "READY"
+        while self.running and self.state == "READY":
+            self._publish_telemetry()
+            telem_ok = self.master is not None and \
+                (time.monotonic() - self.last_hb_rx) <= 2.0
+            cam_ok = getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
+            gf_ok = (self.geofence.status == "OK") or \
+                (getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False)
+                 and self.geofence.status in ("OK", "UNKNOWN"))
+            if telem_ok and cam_ok and gf_ok:
+                break
+            time.sleep(0.1)
+        if self.state != "READY" or not self.running:
+            self.state = "FAULT"
+            print("FATAL: READY gagal (telemetri/kamera/geofence belum valid).")
+            self._cleanup()
+            return
+
+        self.state = "RUNNING"
+        print("Mempersiapkan mode Offboard...")
+        if not self._prepare_for_offboard():
+            print("FATAL: gagal masuk OFFBOARD/ARM; menolak start.")
+            self.state = "FAULT"
+            self._cleanup()
+            return
+
         self.control_thread = threading.Thread(target=self._control_loop, daemon=True)
         self.control_thread.start()
 
@@ -581,11 +624,8 @@ class VisionOffboardNavigator:
                             self.config.CAMERA_INDEX, self.config.FRAME_WIDTH,
                             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS)
                         self._main_read_fail = 0
-                    if not fresh:
-                        frame = np.zeros((self.processing_height, self.processing_width, 3), np.uint8)
-                        time.sleep(0.1)
-                    else:
-                        frame = cv2.resize(frame_high_res, (self.processing_width, self.processing_height))
+                    frame = np.zeros((self.processing_height, self.processing_width, 3), np.uint8)
+                    time.sleep(0.1)
                 else:
                     self._main_read_fail = 0
                     if self.flip_camera:
@@ -957,6 +997,39 @@ class VisionOffboardNavigator:
     def _signal_monitor_loop(self):
         while self.running and not self.redis_stop_event.is_set():
             time.sleep(1.0)
+
+    def _ws_command_loop(self):
+        """Konsumsi command ber-token dari bus (web.py sudah memvalidasi token)."""
+        sub = self.redis_client.pubsub() if self.redis_client else None
+        if sub is None:
+            return
+        while self.running:
+            msg = sub.get_message(0.25)
+            if not msg:
+                continue
+            try:
+                payload = json.loads(msg.get("data", "") or "{}")
+            except Exception:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            cmd = payload.get("cmd")
+            if cmd == "start":
+                print("Command START diterima (token valid).")
+                self.start_requested.set()
+            elif cmd == "set_origin":
+                lat, lon = payload.get("lat"), payload.get("lon")
+                if lat is not None and lon is not None and self.geofence.gps_ok:
+                    self._geofence_origin = (float(lat), float(lon))
+                    self.geofence.evaluate(0.0, 0.0)
+                    print(f"Origin geofence di-set operator: {lat}, {lon}")
+            elif cmd == "estop":
+                print("E-STOP via WS (token valid): thrust 0 + disarm.")
+                with self._cmd_lock:
+                    self.cmd_thrust = 0.0
+                self._disarm()
+                self.state = "FAULT"
+                self.running = False
 
     def _redis_publish_loop(self):
         while self.running and not self.redis_stop_event.is_set():
