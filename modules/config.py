@@ -18,7 +18,7 @@ class Config:
                 print(f"PERINGATAN: Gagal membaca {TUNING_FILE}. Menggunakan nilai default. Error: {e}")
         
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
-        self.CAMERA_INDEX = 2
+        self.CAMERA_INDEX = int(os.environ.get('ASV_CAMERA', '0'))
         self.WAYPOINT_PHOTO_DIR = CAPTURES_DIR
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480

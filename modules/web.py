@@ -86,12 +86,14 @@ async def serve():
         sub = bus.pubsub()
         ws_remote = ws.remote_address
         last_cmd_ts = 0.0
+        recv_task = None
+        pub_task = None
         try:
+            recv_task = asyncio.create_task(ws.recv())
             while True:
-                recv_task = asyncio.create_task(ws.recv())
                 pub_task = asyncio.create_task(asyncio.to_thread(sub.get_message, 0.25))
-                done, _ = await asyncio.wait([recv_task, pub_task], return_when=asyncio.FIRST_COMPLETED)
-
+                done, _ = await asyncio.wait({recv_task, pub_task},
+                                             return_when=asyncio.FIRST_COMPLETED)
                 if pub_task in done:
                     msg = pub_task.result()
                     if msg is not None:
@@ -107,9 +109,14 @@ async def serve():
                         bus.publish("asv_commands", json.dumps(payload))
                     elif raw:
                         print(f"WARN: command WS ditolak dari {ws_remote}")
+                    recv_task = asyncio.create_task(ws.recv())
         except Exception:
             pass
         finally:
+            # satu recv() per koneksi; task sisa wajib dibatalkan agar tidak unhandled
+            for t in (recv_task, pub_task):
+                if t is not None and not t.done():
+                    t.cancel()
             bus.remove_sub(sub)
 
     for port in (WS_PORT, WS_PORT + 1):

@@ -183,6 +183,9 @@ class VisionOffboardNavigator:
 
         # --- safety / concurrency ---
         self.running = False
+        self.state = "DISARMED"
+        self.start_requested = threading.Event()
+        self._cmd_thread = None
         self._cmd_lock = threading.Lock()
         self.cmd_thrust = 0.0
         self.cmd_yaw = 0.0
