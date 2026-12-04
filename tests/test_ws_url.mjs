@@ -12,10 +12,9 @@ if (startMark < 0 || endMark < 0) throw new Error("marker PURE JS tidak ditemuka
 
 const src = html.slice(html.indexOf("*/", startMark) + 2, html.lastIndexOf("/*", endMark));
 const api = new Function(
-  "location",
   "URL",
-  src + "\nreturn { normalizeWsUrl, isLocalHost, isBlockedMixedContent, stepForState };"
-)({ protocol: "https:" }, URL);
+  src + "\nreturn { isLocalHost, validTunnelHost, tunnelWss, stepForState };"
+)(URL);
 
 let failed = 0;
 function eq(name, got, want) {
@@ -23,24 +22,24 @@ function eq(name, got, want) {
   if (!ok) { failed++; console.error(`FAIL ${name}: got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); }
 }
 
-eq("host tanpa skema", api.normalizeWsUrl("abc.trycloudflare.com"), "wss://abc.trycloudflare.com/");
-eq("https jadi wss", api.normalizeWsUrl(" https://abc.trycloudflare.com "), "wss://abc.trycloudflare.com/");
-eq("http jadi ws", api.normalizeWsUrl("http://10.0.0.2:8765"), "ws://10.0.0.2:8765/");
-eq("wss dipertahankan", api.normalizeWsUrl("wss://a.b/ws"), "wss://a.b/ws");
-eq("https + path", api.normalizeWsUrl("https://x.trycloudflare.com/ws"), "wss://x.trycloudflare.com/ws");
-eq("placeholder ditolak", api.normalizeWsUrl("ganti-dengan-link-tunnel-anda.trycloudflare.com"), null);
-eq("skema asing", api.normalizeWsUrl("ftp://a.b"), null);
-eq("kosong", api.normalizeWsUrl(""), null);
-eq("spasi", api.normalizeWsUrl("   "), null);
-eq("bukan string", api.normalizeWsUrl(null), null);
-eq("angka", api.normalizeWsUrl(42), null);
+eq("lan 192", api.isLocalHost("192.168.1.5"), true);
+eq("lan 10", api.isLocalHost("10.0.0.1"), true);
+eq("lan 172.16", api.isLocalHost("172.16.0.1"), true);
+eq("lan 172.31", api.isLocalHost("172.31.255.1"), true);
+eq("bukan lan 172.32", api.isLocalHost("172.32.0.1"), false);
+eq("publik", api.isLocalHost("abc.trycloudflare.com"), false);
 
-eq("lan lokal", api.isLocalHost("192.168.1.5"), true);
-eq("hostname publik", api.isLocalHost("abc.trycloudflare.com"), false);
-eq("loopback", api.isLocalHost("127.0.0.1"), true);
+eq("subdomain tunggal valid", api.validTunnelHost("abc-def-123.trycloudflare.com"), true);
+eq("bare trycloudflare", api.validTunnelHost("trycloudflare.com"), false);
+eq("double subdomain ditolak", api.validTunnelHost("a.b.trycloudflare.com"), false);
+eq("suffix jahat 1", api.validTunnelHost("x.trycloudflare.com.evil.com"), false);
+eq("suffix jahat 2", api.validTunnelHost("evil-trycloudflare.com"), false);
 
-eq("mixed content ws publik", api.isBlockedMixedContent("ws://abc.trycloudflare.com"), true);
-eq("wss aman", api.isBlockedMixedContent("wss://abc.trycloudflare.com"), false);
+eq("wss valid", api.tunnelWss("wss://abc.trycloudflare.com"), "wss://abc.trycloudflare.com/");
+eq("wss + path", api.tunnelWss("wss://abc.trycloudflare.com/ws"), "wss://abc.trycloudflare.com/ws");
+eq("ws biasa ditolak", api.tunnelWss("ws://abc.trycloudflare.com"), null);
+eq("https biasa ditolak", api.tunnelWss("https://abc.trycloudflare.com"), null);
+eq("double sub WSS ditolak", api.tunnelWss("wss://x.trycloudflare.com.evil.com"), null);
 
 eq("step VISION_NAV", api.stepForState("VISION_NAV"), "gate");
 eq("step box", api.stepForState("APPROACH_BOX_GREEN"), "green");

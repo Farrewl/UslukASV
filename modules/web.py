@@ -126,7 +126,11 @@ async def serve():
         async def sender():
             while True:
                 item = await sub.q.queue.get()
-                data = item.get("data") if isinstance(item, dict) else item
+                if not isinstance(item, dict): continue
+                # whitelist channel
+                if item.get("channel") not in ("asv_telemetry", "asv_vision", "asv_mission"):
+                    continue
+                data = item.get("data")
                 if data is not None:
                     await ws.send(data)
 
@@ -136,6 +140,9 @@ async def serve():
                 payload, last_cmd_ts = _check_command(raw, ASV_CONTROL_TOKEN,
                                                       last_cmd_ts, time.monotonic())
                 if payload is not None:
+                    # remove secret field
+                    if isinstance(payload, dict):
+                        payload.pop("token", None)
                     bus.publish("asv_commands", json.dumps(payload))
                 elif raw:
                     print(f"WARN: command WS ditolak dari {ws_remote}")
