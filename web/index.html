@@ -3,358 +3,147 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
 <title>ATERKIA ASV</title>
 <style>
-  :root{
-    --bg:#F5F5F7; --bg-grad:radial-gradient(1200px 600px at 50% -10%, #FFFFFF 0%, #F5F5F7 60%);
-    --card:#FFFFFF; --card-border:rgba(0,0,0,.06); --card-shadow:0 4px 24px rgba(0,0,0,.04);
-    --fg:#1D1D1F; --label:#86868B; --line:rgba(0,0,0,.08); --track:rgba(0,0,0,.06);
-    --blue:#0071E3; --green:#34C759; --orange:#FF9500; --red:#FF3B30;
-    --glass:rgba(255,255,255,.72); --radius:22px;
-  }
-  @media (prefers-color-scheme: dark){
-    :root{
-      --bg:#000000; --bg-grad:radial-gradient(1200px 600px at 50% -10%, #1C1C1E 0%, #000000 60%);
-      --card:#1C1C1E; --card-border:rgba(255,255,255,.08); --card-shadow:0 4px 24px rgba(0,0,0,.5);
-      --fg:#F5F5F7; --label:#98989D; --line:rgba(255,255,255,.10); --track:rgba(255,255,255,.10);
-      --glass:rgba(28,28,30,.72);
-    }
-  }
+  :root{--bg:#0B0E14;--card:#121722;--line:rgba(255,255,255,.08);--label:#8A8F98;--fg:#F5F5F7;
+        --green:#34C759;--orange:#FF9500;--red:#FF3B30}
   *{box-sizing:border-box}
   [hidden]{display:none !important}
-  html,body{margin:0;height:100%}
+  html,body{margin:0;height:100dvh}
   body{
-    background:var(--bg); color:var(--fg);
-    font:15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
-    -webkit-font-smoothing:antialiased;
-    font-variant-numeric:tabular-nums;
-    overflow:hidden;
+    background:var(--bg);color:var(--fg);overflow:hidden;
+    font:14px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;
+    -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
+    display:flex;flex-direction:column;height:100dvh
   }
-  .num{font-variant-numeric:tabular-nums}
-
-  /* ---------------- standby ---------------- */
-  #standby{
-    position:fixed; inset:0; z-index:50; display:flex; flex-direction:column;
-    align-items:center; justify-content:center; gap:28px;
-    min-height:100dvh; padding:env(safe-area-inset-top) 20px env(safe-area-inset-bottom);
-    background:var(--bg); background-image:var(--bg-grad);
-    opacity:1; transition:opacity .35s ease;
-  }
-  #standby.hide{opacity:0; pointer-events:none}
-  #standby .logo{
-    width:min(220px,52vw); height:auto; border-radius:28px;
-    box-shadow:0 20px 50px rgba(0,0,0,.08); background:transparent;
-    animation:float 4s ease-in-out infinite;
-  }
-  @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
-  .status-pill{
-    display:flex; align-items:center; gap:10px; padding:12px 20px; min-height:44px;
-    background:var(--card); border:1px solid var(--card-border); border-radius:999px;
-    box-shadow:var(--card-shadow); color:var(--fg); font-size:14px;
-  }
-  .pulse{width:9px; height:9px; border-radius:50%; background:var(--blue); animation:pulse 1.8s ease-in-out infinite; flex:0 0 auto}
-  .pulse.warn{background:var(--orange)}
-  @keyframes pulse{0%{transform:scale(.85);opacity:.45}50%{transform:scale(1.15);opacity:1}100%{transform:scale(.85);opacity:.45}}
-  @media (prefers-reduced-motion: reduce){
-    #standby .logo{animation:none}
-    .pulse{animation:none}
-    *{transition:none !important}
-  }
-
-  /* ---------------- top bar ---------------- */
-  #dash{height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr)}
-  header{
-    display:flex; align-items:center; gap:12px; padding:calc(10px + env(safe-area-inset-top)) 16px 10px;
-    background:var(--glass);
-    -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%);
-    border-bottom:1px solid var(--line); z-index:10;
-  }
-  #logo-mini{width:34px; height:34px; min-width:44px; min-height:44px; padding:5px; border:0; background:transparent; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center}
-  #logo-mini:active{background:var(--track)}
-  #logo-mini img{width:100%; height:100%; object-fit:contain; border-radius:8px}
-  header h1{font-size:16px; font-weight:650; letter-spacing:.02em; margin:0; white-space:nowrap}
-  .pills{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
-  .pill{
-    display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px;
-    background:var(--card); border:1px solid var(--card-border); color:var(--label);
-    font-size:12px; font-weight:600; letter-spacing:.03em; text-transform:uppercase; white-space:nowrap;
-  }
-  .pill .dot{width:7px; height:7px; border-radius:50%; background:var(--label)}
-  .pill.live{color:var(--green)} .pill.live .dot{background:var(--green)}
-  .pill.warn{color:var(--orange)} .pill.warn .dot{background:var(--orange)}
-  .pill.bad{color:var(--red)} .pill.bad .dot{background:var(--red)}
-  #spacer{flex:1}
-  .hstat{display:flex; flex-direction:column; align-items:flex-end; gap:1px; min-width:74px}
-  .hstat span:first-child{font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--label)}
-  .hstat span:last-child{font-size:14px; font-weight:600}
-
-  /* ---------------- layout ---------------- */
-  main{
-    overflow:auto; padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom));
-    display:grid; grid-template-columns:minmax(0,1.95fr) minmax(320px,1fr); gap:16px; align-items:start;
-  }
-  .col{display:flex; flex-direction:column; gap:16px; min-width:0}
-  .card{
-    background:var(--card); border:1px solid var(--card-border); border-radius:var(--radius);
-    box-shadow:var(--card-shadow); padding:16px; min-width:0;
-  }
-  .card h2{margin:0 0 12px; font-size:11px; font-weight:650; letter-spacing:.08em; text-transform:uppercase; color:var(--label)}
-
-  /* video */
-  .video-wrap{position:relative; width:100%; aspect-ratio:16/9; background:#000; border-radius:16px; overflow:hidden}
-  .video-wrap img#main-video{position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block}
-  #video-empty{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,.55); font-size:13px; letter-spacing:.02em}
-  .overlay{position:absolute; top:10px; right:10px; display:flex; gap:6px; z-index:2}
-  .overlay .pill{background:rgba(0,0,0,.42); border-color:rgba(255,255,255,.18); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); font-size:11px}
-  .pip{position:absolute; right:10px; bottom:10px; width:min(30%,200px); aspect-ratio:16/9; background:#000; border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,.18); z-index:2; box-shadow:0 6px 18px rgba(0,0,0,.35)}
-  .pip img{position:absolute; inset:0; width:100%; height:100%; object-fit:contain}
-  .pip .pip-empty{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:10px; color:rgba(255,255,255,.45)}
-
-  /* stepper */
-  .stepper{display:flex; align-items:flex-start; gap:0; margin:0; padding:4px 0 0; list-style:none; overflow-x:auto}
-  .stepper li{flex:1; min-width:74px; display:flex; flex-direction:column; align-items:center; gap:7px; position:relative; text-align:center}
-  .stepper li::before{content:""; position:absolute; top:11px; left:50%; width:100%; height:2px; background:var(--track); z-index:0}
-  .stepper li:last-child::before{display:none}
-  .stepper li.done::before{background:var(--blue)}
-  .stepper .bubble{position:relative; z-index:1; width:24px; height:24px; border-radius:50%; background:var(--card); border:2px solid var(--track); color:var(--label); font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center}
-  .stepper li.done .bubble{background:var(--blue); border-color:var(--blue); color:#fff}
-  .stepper li.active .bubble{background:var(--blue); border-color:var(--blue); color:#fff; box-shadow:0 0 0 4px color-mix(in srgb, var(--blue) 18%, transparent)}
-  .stepper li .cap{font-size:11px; color:var(--label); font-weight:600; white-space:nowrap}
-  .stepper li.active .cap{color:var(--fg)}
-  @media (prefers-color-scheme: dark){ .stepper li .bubble{background:#1C1C1E} }
-
-  /* tiles */
-  .tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:10px}
-  .tile{background:var(--bg); border:1px solid var(--line); border-radius:14px; padding:10px 12px; min-width:0}
-  @media (prefers-color-scheme: dark){ .tile{background:#141416} }
-  .tile .k{font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--label); display:block; margin-bottom:4px}
-  .tile .v{font-size:19px; font-weight:650; letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  .tile .v small{font-size:12px; font-weight:500; color:var(--label); margin-left:2px}
-  .tile .v.dim{color:var(--label); font-weight:500}
-
-  /* attitude */
-  .att-grid{display:grid; grid-template-columns:minmax(0,1fr) 128px; gap:12px; align-items:center}
-  canvas#att, canvas#comp{display:block; border-radius:14px; background:var(--bg)}
-  @media (prefers-color-scheme: dark){ canvas#att, canvas#comp{background:#141416} }
-  canvas#att{width:100%; height:132px}
-  canvas#comp{width:128px; height:128px}
-
-  /* battery */
-  .batt-row{display:grid; grid-template-columns:1fr auto; gap:2px 10px; align-items:center; margin-bottom:10px}
-  .batt-row:last-child{margin-bottom:0}
-  .batt-row .k{font-size:11px; color:var(--label); text-transform:uppercase; letter-spacing:.06em}
-  .batt-row .v{font-size:22px; font-weight:700; letter-spacing:-.02em}
-  .batt-row .v small{font-size:12px; font-weight:500; color:var(--label)}
-  .gauge{grid-column:1 / -1; height:7px; border-radius:4px; background:var(--track); overflow:hidden}
-  .gauge i{display:block; height:100%; width:0; background:var(--green); border-radius:4px; transition:width .4s ease}
-  .gauge.volt i{background:var(--blue)}
-
-  /* map */
-  canvas#map{display:block; width:100%; height:260px; border-radius:14px; background:var(--bg)}
-  @media (prefers-color-scheme: dark){ canvas#map{background:#141416} }
-  .map-legend{display:flex; gap:14px; margin-top:10px; font-size:11px; color:var(--label)}
-  .map-legend b{color:var(--fg); font-weight:600}
-
-  /* ---------------- setup modal ---------------- */
-  #setup{position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; padding:20px}
-  #setup[hidden]{display:none !important}
-  #setup .backdrop{position:absolute; inset:0; background:rgba(0,0,0,.28); -webkit-backdrop-filter:blur(24px); backdrop-filter:blur(24px)}
-  #setup .sheet{
-    position:relative; width:min(440px,100%); background:var(--glass); border:1px solid var(--card-border);
-    border-radius:26px; padding:24px; box-shadow:0 24px 60px rgba(0,0,0,.22);
-    -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%);
-  }
-  #setup h2{margin:0 0 4px; font-size:19px; font-weight:700; letter-spacing:-.01em}
-  #setup p{margin:0 0 16px; color:var(--label); font-size:13px}
-  #setup label{display:block; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--label); margin-bottom:6px}
-  #ws-input{
-    width:100%; min-height:46px; padding:11px 13px; border-radius:13px; border:1px solid var(--line);
-    background:var(--card); color:var(--fg); font:14px ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-  #ws-input:focus{outline:2px solid var(--blue); outline-offset:1px}
-  #setup-error{min-height:18px; margin:8px 0 0; font-size:12px; color:var(--red)}
-  #setup-conn{min-height:18px; margin:0 0 12px; font-size:12px; color:var(--label)}
-  .sheet-actions{display:flex; gap:10px; margin-top:12px}
-  .btn{
-    min-height:46px; padding:0 18px; border-radius:13px; border:1px solid var(--line);
-    background:var(--card); color:var(--fg); font-size:15px; font-weight:600; cursor:pointer;
-  }
-  .btn.primary{background:var(--blue); border-color:var(--blue); color:#fff; flex:1}
-  .btn:active{transform:scale(.985)}
-  #setup-close{position:absolute; top:14px; right:14px; width:34px; height:34px; min-width:44px; min-height:44px; border:0; background:transparent; color:var(--label); font-size:22px; cursor:pointer; border-radius:12px}
-  .hint{margin:14px 0 0; font-size:11.5px; color:var(--label); line-height:1.5}
-
-  /* ---------------- responsive ---------------- */
-  @media (max-width:1023px){
-    main{grid-template-columns:minmax(0,1fr)}
-    body{overflow:auto}
-    #dash{height:auto; min-height:100dvh}
-  }
-  @media (max-width:640px){
-    main{padding:12px; gap:12px}
-    header h1{display:none}
-    .att-grid{grid-template-columns:minmax(0,1fr) 108px}
-    canvas#comp{width:108px; height:108px}
-    canvas#map{height:220px}
+  header{display:flex;align-items:center;gap:8px;padding:0 12px;height:44px;
+    border-bottom:1px solid var(--line);background:var(--bg);flex-shrink:0;z-index:1;overflow:hidden}
+  #mini-logo{width:28px;height:28px;border-radius:7px;object-fit:contain;flex-shrink:0}
+  #title{font-size:15px;font-weight:700;letter-spacing:.02em;white-space:nowrap;flex-shrink:0}
+  .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
+    background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--label);
+    font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;flex-shrink:0}
+  .pill b{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+  .pill.connected{color:var(--green);border-color:rgba(52,199,85,.5)}
+  .pill.disconnected{color:var(--orange);border-color:rgba(255,149,0,.5)}
+  .pill.fault{color:var(--red);border-color:rgba(255,59,48,.6)}
+  .spacer{flex:1}
+  main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px;
+    padding:12px;min-height:0;flex:1;overflow:hidden}
+  .col{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px;min-height:0}
+  .video-wrap{position:relative;background:#000;border-radius:18px;overflow:hidden;flex:1;min-height:0;border:1px solid var(--line)}
+  #video,#video2{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
+  .video-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:var(--label);font-size:12px;font-weight:700;letter-spacing:.08em;background:#000}
+  .vlabel{position:absolute;top:8px;left:8px;z-index:2;font-size:10px;font-weight:700;
+    color:rgba(255,255,255,.65);letter-spacing:.05em;white-space:nowrap}
+  .vpill{position:absolute;top:8px;right:8px;z-index:2;display:flex;gap:6px}
+  .vpill span{background:rgba(0,0,0,.55);color:#fff;border:0;padding:2px 8px;border-radius:999px;
+    font-size:10px;font-weight:600}
+  .graphs{display:flex;gap:10px;align-items:center;justify-content:space-around}
+  .graphs svg{display:block}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .tile{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:7px 9px;min-width:0}
+  .tile .k{display:block;font-size:9px;letter-spacing:.05em;text-transform:uppercase;color:var(--label);margin-bottom:2px}
+  .tile .v{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tile .v.dim{color:var(--label);font-weight:500}
+  .bar{height:5px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:5px;overflow:hidden}
+  .bar>div{height:100%;width:0;background:#34C759;transition:width .15s linear}
+  canvas#track{width:100%;height:min(24vh,200px);border-radius:12px;background:rgba(255,255,255,.02);display:block;margin-top:10px}
+  #coords{font-size:10px;color:var(--label);text-align:center;margin-top:4px;letter-spacing:.02em}
+  @media (max-width:760px){
+    main{grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}
+    canvas#track{height:130px}
   }
 </style>
 </head>
 <body>
 
-<!-- ================= STANDBY ================= -->
-<section id="standby" aria-live="polite">
-  <img id="standby-logo" class="logo" alt="ATERKIA ASV" src="./profile.webp">
-  <div class="status-pill">
-    <span id="standby-dot" class="pulse"></span>
-    <span id="standby-text">ATERKIA ASV — Siap Dihubungkan</span>
-  </div>
-</section>
+<header>
+  <img id="mini-logo" src="./profile.webp" alt="ATERKIA ASV">
+  <span id="title">ATERKIA ASV</span>
+  <span class="pill disconnected" id="pill-conn"><b></b>DISCONNECTED</span>
+  <span class="pill" id="pill-arm"><b></b>DISARMED</span>
+  <span class="pill fault" id="pill-fault" hidden><b></b>FAULT</span>
+  <span class="pill" id="pill-mode"><b></b>MODE</span>
+  <span class="spacer"></span>
+  <span class="pill" id="pill-batt"><b id="batt-v">—</b>V · <b id="batt-pct">—</b>%</span>
+  <span class="pill" id="pill-hb">HB — ms</span>
+</header>
 
-<!-- ================= DASHBOARD ================= -->
-<div id="dash" hidden>
-  <header>
-    <button id="logo-mini" type="button" aria-label="ATERKIA ASV">
-      <img id="mini-logo" src="./profile.webp" alt="">
-    </button>
-    <h1>ATERKIA ASV</h1>
-    <div class="pills">
-      <span class="pill live" id="pill-live"><span class="dot"></span>LIVE</span>
-      <span class="pill" id="pill-mode"><span class="dot"></span>—</span>
+<main>
+  <section class="col">
+    <div class="video-wrap">
+      <span class="vlabel">CAM 1</span>
+      <img id="video" alt="kamera utama">
+      <div class="video-empty">NO FEED</div>
+      <div class="vpill"><span id="fps1">— FPS</span><span id="nav-status1">—</span></div>
     </div>
-    <div id="spacer"></div>
-    <div class="hstat"><span>Baterai</span><span class="num" id="hdr-batt">—</span></div>
-    <div class="hstat"><span>Sinyal</span><span class="num" id="hdr-signal">—</span></div>
-  </header>
-
-  <main>
-    <div class="col">
-      <section class="card">
-        <div class="video-wrap">
-          <img id="main-video" alt="Kamera utama" hidden>
-          <div id="video-empty">Menunggu frame kamera…</div>
-          <div class="overlay">
-            <span class="pill" id="pill-fps">— FPS</span>
-            <span class="pill" id="pill-nav">—</span>
-          </div>
-          <div class="pip">
-            <img id="side-video" alt="Kamera samping" hidden>
-            <div class="pip-empty" id="side-empty">CAM 2</div>
-          </div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Misi</h2>
-        <ol class="stepper" id="stepper">
-          <li data-step="start"><span class="bubble">1</span><span class="cap">Start</span></li>
-          <li data-step="gate"><span class="bubble">2</span><span class="cap">Gate</span></li>
-          <li data-step="green"><span class="bubble">3</span><span class="cap">Green Box</span></li>
-          <li data-step="blue"><span class="bubble">4</span><span class="cap">Blue Box</span></li>
-          <li data-step="dock"><span class="bubble">5</span><span class="cap">Docking</span></li>
-          <li data-step="done"><span class="bubble">6</span><span class="cap">Selesai</span></li>
-        </ol>
-      </section>
+    <div class="video-wrap">
+      <span class="vlabel">CAM 2 · SIDE</span>
+      <img id="video2" alt="kamera samping">
+      <div class="video-empty">NO FEED</div>
+      <div class="vpill"><span id="fps2">— FPS</span><span id="nav-status2">—</span></div>
     </div>
-
-    <div class="col">
-      <section class="card">
-        <h2>Telemetri</h2>
-        <div class="tiles">
-          <div class="tile"><span class="k">Heading</span><div class="v num" id="t-yaw">—</div></div>
-          <div class="tile"><span class="k">Kecepatan</span><div class="v num" id="t-speed">—</div></div>
-          <div class="tile"><span class="k">GPS</span><div class="v num" id="t-gps">—</div></div>
-          <div class="tile"><span class="k">Posisi</span><div class="v num" id="t-pos">—</div></div>
-          <div class="tile"><span class="k">Gate error</span><div class="v num" id="t-gerr">—</div></div>
-          <div class="tile"><span class="k">Gate dist</span><div class="v num" id="t-gdist">—</div></div>
-          <div class="tile"><span class="k">Box dist</span><div class="v num" id="t-bdist">—</div></div>
-          <div class="tile"><span class="k">Dock dist</span><div class="v num" id="t-ddist">—</div></div>
-          <div class="tile"><span class="k">Geofence</span><div class="v num" id="t-geo">—</div></div>
-          <div class="tile"><span class="k">Thrust</span><div class="v num" id="t-thrust">—</div></div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Attitude</h2>
-        <div class="att-grid">
-          <canvas id="att" aria-label="Roll dan pitch"></canvas>
-          <canvas id="comp" aria-label="Kompas yaw"></canvas>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Baterai</h2>
-        <div class="batt-row">
-          <span class="k">Tersisa</span><span class="v num" id="b-pct">—</span>
-          <div class="gauge"><i id="b-pct-bar"></i></div>
-        </div>
-        <div class="batt-row">
-          <span class="k" id="b-volt-label">Tegangan</span><span class="v num" id="b-volt">—</span>
-          <div class="gauge volt"><i id="b-volt-bar"></i></div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Radar Lintasan</h2>
-        <canvas id="map" aria-label="Radar lintasan"></canvas>
-        <div class="map-legend">
-          <span>Jejak <b id="track-count">0</b> titik</span>
-          <span>Jarak <b id="track-range">—</b></span>
-        </div>
-      </section>
+  </section>
+  <section class="col">
+    <div class="card graphs">
+      <svg viewBox="0 0 120 120" width="112" height="112" aria-label="kompas">
+        <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"/>
+        <g id="compass-needle">
+          <path d="M60 18 L66 60 L60 68 L54 60 Z" fill="#34C759"/>
+          <path d="M60 102 L54 60 L60 52 L66 60 Z" fill="#FF3B30"/>
+        </g>
+        <text x="60" y="14" text-anchor="middle" fill="rgba(255,255,255,.5)" font-size="9">N</text>
+        <text x="60" y="116" text-anchor="middle" fill="rgba(255,255,255,.5)" font-size="9">S</text>
+        <text x="4" y="63" fill="rgba(255,255,255,.5)" font-size="9">W</text>
+        <text x="108" y="63" fill="rgba(255,255,255,.5)" font-size="9">E</text>
+      </svg>
+      <svg viewBox="0 0 200 120" width="190" height="112" aria-label="artificial horizon">
+        <defs><clipPath id="hc"><rect x="0" y="0" width="200" height="120" rx="12"/></clipPath></defs>
+        <g clip-path="url(#hc)">
+          <rect x="0" y="0" width="200" height="120" fill="rgba(255,255,255,.03)"/>
+          <g id="horizon-plane">
+            <rect x="-100" y="58" width="400" height="140" fill="rgba(52,199,85,.10)"/>
+            <line x1="-100" y1="58" x2="300" y2="58" stroke="rgba(255,255,255,.45)" stroke-width="2"/>
+          </g>
+          <line x1="64" y1="60" x2="136" y2="60" stroke="#FF9500" stroke-width="2"/>
+          <circle cx="100" cy="60" r="3" fill="#FF9500"/>
+        </g>
+      </svg>
     </div>
-  </main>
-</div>
-
-<!-- ================= SETUP MODAL ================= -->
-<div id="setup" hidden role="dialog" aria-modal="true" aria-labelledby="setup-title">
-  <div class="backdrop" id="setup-backdrop"></div>
-  <div class="sheet">
-    <button id="setup-close" type="button" aria-label="Tutup">×</button>
-    <h2 id="setup-title">Koneksi Sistem</h2>
-    <p>Masukkan alamat WebSocket kapal.</p>
-    <p id="setup-conn">Status: belum terhubung</p>
-    <label for="ws-input">URL WebSocket</label>
-    <input id="ws-input" type="text" inputmode="url" spellcheck="false" autocomplete="off"
-           placeholder="wss://xxxx.trycloudflare.com">
-    <p id="setup-error"></p>
-    <div class="sheet-actions">
-      <button class="btn primary" id="btn-save" type="button">Simpan &amp; Hubungkan</button>
-      <button class="btn" id="btn-reset" type="button">Reset URL</button>
+    <div class="card">
+      <div class="tiles">
+        <div class="tile"><span class="k">Heading</span><span class="v" id="t-yaw">—</span></div>
+        <div class="tile"><span class="k">Speed</span><span class="v" id="t-speed">—</span></div>
+        <div class="tile"><span class="k">Gate err</span><span class="v" id="t-gerr">—</span></div>
+        <div class="tile"><span class="k">Gate dist</span><span class="v" id="t-gdist">—</span></div>
+        <div class="tile"><span class="k">Box/Dock</span><span class="v" id="t-bdist">—</span></div>
+        <div class="tile"><span class="k">GPS</span><span class="v" id="t-gps">—</span></div>
+        <div class="tile"><span class="k">Geofence</span><span class="v" id="t-gf">—</span></div>
+        <div class="tile"><span class="k">Tracks</span><span class="v" id="t-tracks">0</span></div>
+        <div class="tile"><span class="k">Gate N</span><span class="v" id="t-gate-n">0</span></div>
+        <div class="tile" style="grid-column:1 / -1"><span class="k">Thrust</span><span class="v" id="t-thrust">—</span><div class="bar"><div id="bar-thrust"></div></div></div>
+      </div>
+      <canvas id="track"></canvas>
+      <div id="coords">—</div>
     </div>
-    <p class="hint">https:// otomatis menjadi wss://. Halaman HTTPS tidak dapat memakai ws:// ke host non-lokal. Tekan Esc untuk menutup.</p>
-  </div>
-</div>
+  </section>
+</main>
 
 <script>
 "use strict";
-const $ = (id) => document.getElementById(id);
-const qs = new URLSearchParams(location.search);
-
-const DEFAULT_WS_URL = "";
-const STORAGE_KEY = "aterkia_ws_url";
-const MAX_FRAME_B64 = 1500000;
-const BATTERY_CELLS = 4;
-const CELL_MIN_V = 3.3;
-const CELL_MAX_V = 4.2;
 /* ===================== PURE JS START ===================== */
-const PAGE_HTTPS = location.protocol === "https:";
-
 function normalizeWsUrl(input) {
-  if (typeof input !== "string") return null;
-  let s = input.trim();
-  if (!s) return null;
-  if (/ganti-dengan|domain-anda/i.test(s)) return null;
-  if (s.startsWith("https://")) s = "wss://" + s.slice(8);
-  else if (s.startsWith("http://")) s = "ws://" + s.slice(7);
-  else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) s = "wss://" + s;
-  let u;
-  try { u = new URL(s); } catch (e) { return null; }
-  if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
-  if (!u.hostname) return null;
-  return u.toString();
+  if (typeof input !== "string" || !input) return null;
+  try {
+    const u = new URL(input);
+    if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
+    if (!u.hostname) return null;
+    return u.protocol + "//" + u.hostname + (u.port ? ":" + u.port : "") + u.pathname + u.search;
+  } catch (e) { return null; }
 }
-
 function isLocalHost(host) {
   if (!host) return false;
   if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return true;
@@ -363,602 +152,284 @@ function isLocalHost(host) {
   if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(host)) return true;
   return false;
 }
-
 function isBlockedMixedContent(url) {
-  if (!PAGE_HTTPS) return false;
-  let u;
-  try { u = new URL(url); } catch (e) { return true; }
-  return u.protocol === "ws:" && !isLocalHost(u.hostname);
-}
-
-function stepForState(name) {
-  if (!name) return "start";
-  if (name === "MISSION_COMPLETE") return "done";
-  if (name === "VISION_NAV") return "gate";
-  if (name === "RETREAT" || name.startsWith("APPROACH_BLUE_BOX")) return "blue";
-  if (name.startsWith("APPROACH_RED_BOX") || name === "RED_BOX_DOCKED") return "dock";
-  if (name.startsWith("APPROACH_BOX")) return "green";
-  return "start";
+  const u = normalizeWsUrl(url);
+  if (!u) return true;
+  return location.protocol === "https:" && u.indexOf("ws:") === 0;
 }
 /* ===================== PURE JS END ===================== */
 
-const STEP_ORDER = ["start", "gate", "green", "blue", "dock", "done"];
-const NAV_WARN = new Set(["CAM_FAULT", "TIMEOUT"]);
-const FSM_BAD = new Set(["FAULT"]);
-const FSM_WARN = new Set(["DISARMED", "READY"]);
+const $ = (id) => document.getElementById(id);
+const WS_HOST = location.hostname || "localhost";
+const WS_PORTS = [8765, 8766];
 
-/* ---------------- state ---------------- */
 let ws = null;
-let activeUrl = "";
-let hadValidUrl = false;
-let failures = 0;
-let localPortIndex = 0;
-let reconnectTimer = null;
-let standbyTimer = null;
-let lastValidMsgAt = 0;
-let lastFrameAt = 0;
-let fpsEma = 0;
-let lastFpsAt = 0;
-let shownState = "standby";
+let wsPortIdx = 0;
+let wsFails = 0;
+let lastMsgAt = 0;
+let retryTimer = null;
+let lastFrameAt = { 1: 0, 2: 0 };
+let fpsEma = { 1: 0, 2: 0 };
+let fpsLast = { 1: 0, 2: 0 };
 let track = [];
-let dirty = true;
-let lastYaw = null, lastRoll = null, lastPitch = null;
+let trackOrigin = null;
+let lastTrackPush = 0;
+let trackDirty = false;
+let trackTimer = null;
 
-const localHost = isLocalHost(location.hostname);
-const localCandidates = () => [
-  "ws://" + location.hostname + ":8765/",
-  "ws://" + location.hostname + ":8766/",
-];
-
-/* ---------------- status/log ---------------- */
-function logTransition(next) {
-  if (shownState === next) return;
-  shownState = next;
-  console.info("[aterkia] status:", next);
+function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+function okB64(b) {
+  return typeof b === "string" && b.length > 0 && b.length < 1500000 && /^[A-Za-z0-9+/=\s]+$/.test(b);
+}
+function put(id, v, unit) {
+  const el = $(id); const n = num(v);
+  el.textContent = n == null ? "—" : n.toFixed(1) + (unit || "");
+  el.classList.toggle("dim", n == null);
 }
 
-function setStandby(text, warn) {
-  $("dash").hidden = true;
-  $("standby").hidden = false;
-  $("standby").classList.remove("hide");
-  $("standby-text").textContent = text;
-  $("standby-dot").classList.toggle("warn", !!warn);
-  logTransition(text);
+/* ---- socket: lokal langsung, auto-reconnect, watchdog 10 s ---- */
+function setConnBadge(open) {
+  const el = $("pill-conn");
+  el.textContent = open ? "CONNECTED" : "DISCONNECTED";
+  el.className = "pill " + (open ? "connected" : "disconnected");
 }
-
-function setLive() {
-  $("standby").classList.add("hide");
-  $("dash").hidden = false;
-  setTimeout(() => {
-    if ($("dash").hidden === false) $("standby").hidden = true;
-  }, 380);
-  logTransition("live");
-}
-
-/* ---------------- URL resolution ---------------- */
-function readStoredUrl() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw == null) return null;
-    const clean = normalizeWsUrl(raw);
-    if (!clean) { localStorage.removeItem(STORAGE_KEY); return null; }
-    return clean;
-  } catch (e) { return null; }
-}
-
-function resolveUrl() {
-  const fromQuery = normalizeWsUrl(qs.get("ws") || "");
-  if (fromQuery) {
-    try { localStorage.setItem(STORAGE_KEY, fromQuery); } catch (e) {}
-    hadValidUrl = true;
-    qs.delete("ws");
-    try {
-      const clean = location.pathname + (qs.toString() ? "?" + qs.toString() : "");
-      history.replaceState(null, "", clean);
-    } catch (e) {}
-    return fromQuery;
-  }
-  const stored = readStoredUrl();
-  if (stored) { hadValidUrl = true; return stored; }
-  if (localHost) return localCandidates()[localPortIndex];
-  return DEFAULT_WS_URL || null;
-}
-
-/* ---------------- connection ---------------- */
-function closeSocket() {
-  clearTimeout(reconnectTimer);
-  reconnectTimer = null;
+function wsUrl() { return "ws://" + WS_HOST + ":" + WS_PORTS[wsPortIdx] + "/"; }
+function closeWs() {
   if (ws) {
-    const old = ws;
-    ws = null;
-    try { old.close(); } catch (e) {}
+    const s = ws; ws = null;
+    try { s.onclose = s.onerror = s.onmessage = s.onopen = null; s.close(); } catch (e) {}
   }
 }
-
+function scheduleRetry() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    wsFails++;
+    if (wsFails >= 3) { wsPortIdx = wsPortIdx === 0 ? 1 : 0; wsFails = 0; }
+    connect();
+  }, 2000);
+}
 function connect() {
-  closeSocket();
-  const target = resolveUrl();
-  if (!target) {
-    setStandby("ATERKIA ASV — Siap Dihubungkan");
-    return;
-  }
-  if (isBlockedMixedContent(target)) {
-    setStandby("ATERKIA ASV — URL ws:// diblokir di halaman HTTPS", true);
-    return;
-  }
-  activeUrl = target;
-  let socket;
-  try { socket = new WebSocket(target); }
-  catch (e) { scheduleReconnect(); return; }
-  ws = socket;
-
-  socket.onopen = () => {
-    if (ws !== socket) return;
-    failures = 0;
-    lastValidMsgAt = Date.now();
-    setLive();
+  closeWs();
+  setConnBadge(false);
+  let s;
+  try { s = new WebSocket(wsUrl()); } catch (e) { scheduleRetry(); return; }
+  ws = s;
+  s.onopen = () => {
+    if (ws !== s) return;
+    lastMsgAt = Date.now(); wsFails = 0; setConnBadge(true);
   };
-  socket.onmessage = (ev) => {
-    if (ws !== socket) return;
-    if (handleMessage(ev.data)) lastValidMsgAt = Date.now();
+  s.onmessage = (ev) => {
+    if (ws !== s) return;
+    lastMsgAt = Date.now();
+    handle(ev.data);
   };
-  socket.onclose = () => {
-    if (ws !== socket) return;
-    ws = null;
-    scheduleReconnect();
+  s.onclose = () => {
+    if (ws !== s) return;
+    ws = null; setConnBadge(false); scheduleRetry();
   };
-  socket.onerror = () => { /* onclose menyusul */ };
+  s.onerror = () => { if (ws !== s) return; try { s.close(); } catch (e) {} };
 }
-
-function scheduleReconnect() {
-  if (shownState !== "standby") setStandby("ATERKIA ASV — Menunggu Koneksi Kapal");
-  failures += 1;
-  if (localHost && !readStoredUrl() && failures % 3 === 0) {
-    localPortIndex = (localPortIndex + 1) % localCandidates().length;
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastMsgAt > 10000) {
+    closeWs(); setConnBadge(false); scheduleRetry();
   }
-  clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(connect, 2000);
-}
+}, 1000);
 
-/* ---------------- payload handling ---------------- */
-function handleMessage(data) {
-  if (typeof data !== "string") return false;
-  let msg;
-  try { msg = JSON.parse(data); } catch (e) { return false; }
-  if (!msg || typeof msg !== "object") return false;
-  if (msg.type === "telemetry") { renderTelemetry(msg.data || {}); return true; }
-  if (msg.type === "vision_update") { renderVision(msg); return true; }
-  if (msg.type === "mission_update") {
-    renderStepper(stepForState(String(msg.state_name || "")));
-    return true;
-  }
-  return false;
-}
+/* ---- payload ---- */
+function tel(d) {
+  put("t-yaw", d.yaw, "°");
+  put("t-speed", d.groundspeed, " m/s");
+  const fix = num(d.gps_fix), sat = num(d.gps_sats);
+  $("t-gps").textContent = (fix == null ? "—" : Math.round(fix)) + " · " +
+    (sat == null ? "—" : Math.round(sat)) + " sat";
+  $("t-gps").classList.toggle("dim", fix == null && sat == null);
 
-function validFrame(b64) {
-  return typeof b64 === "string" && b64.length > 0 && b64.length <= MAX_FRAME_B64 &&
-    /^[A-Za-z0-9+/=\s]+$/.test(b64);
-}
+  const volt = num(d.voltage), pct = num(d.battery_pct);
+  $("batt-v").textContent = volt == null ? "—" : volt.toFixed(1);
+  $("batt-pct").textContent = pct == null ? "—" : Math.round(pct);
+  $("batt-v").classList.toggle("dim", volt == null);
+  $("batt-pct").classList.toggle("dim", pct == null);
 
-function renderVision(msg) {
-  if (validFrame(msg.frame_base64)) {
-    const now = Date.now();
-    const img = $("main-video");
-    img.src = "data:image/jpeg;base64," + msg.frame_base64;
-    img.hidden = false;
-    if (lastFrameAt > 0) {
-      const inst = 1000 / Math.max(1, now - lastFrameAt);
-      fpsEma = fpsEma > 0 ? (fpsEma * 0.8 + inst * 0.2) : inst;
-      if (now - lastFpsAt > 250) {
-        $("pill-fps").textContent = Math.min(30, Math.round(fpsEma)) + " FPS";
-        lastFpsAt = now;
-      }
-    }
-    lastFrameAt = now;
-  }
-  if (validFrame(msg.secondary_base64)) {
-    const pip = $("side-video");
-    pip.src = "data:image/jpeg;base64," + msg.secondary_base64;
-    pip.hidden = false;
-    $("side-empty").hidden = true;
-  } else {
-    $("side-video").hidden = true;
-    $("side-empty").hidden = false;
-  }
-  const info = msg.info || {};
-  const nav = typeof info.nav_status === "string" ? info.nav_status : "—";
-  setPill($("pill-nav"), nav, NAV_WARN.has(nav) ? "warn" : "");
-  const st = typeof info.state === "string" ? info.state : "";
-  if (st) renderStepper(stepForState(st));
-  setText("t-gerr", fmt(info.gate_error, 1, "px"));
-  setText("t-gdist", fmt(info.gate_dist, 2, "m"));
-  setText("t-bdist", fmt(info.box_dist, 2, "m"));
-  setText("t-ddist", fmt(info.dock_dist, 2, "m"));
-  setText("t-thrust", fmt(info.thrust, 2, ""));
-}
+  const sig = num(d.signal_ms);
+  $("pill-hb").textContent = sig == null ? "HB — ms" : "HB " + Math.round(sig) + " ms";
 
-function renderTelemetry(d) {
-  lastRoll = finite(d.roll);
-  lastPitch = finite(d.pitch);
-  lastYaw = finite(d.yaw);
-  const stateName = typeof d.state === "string" ? d.state : "";
-  if (stateName) renderStepper(stepForState(stateName));
-  setText("t-yaw", fmt(d.yaw, 1, "°"));
-  setText("t-speed", fmt(d.groundspeed, 2, "m/s"));
-  setText("t-gps", gpsText(d.gps_fix, d.gps_sats));
-  setText("t-pos", posText(d.lat, d.lon));
-  setText("t-geo", geoText(d.geofence));
-
-  const pct = finite(d.battery_pct);
-  setText("b-pct", pct == null ? "—" : Math.round(pct) + "%");
-  $("b-pct-bar").style.width = pct == null ? "0%" : Math.max(0, Math.min(100, pct)) + "%";
-  const volt = finite(d.voltage);
-  setText("b-volt", volt == null ? "—" : volt.toFixed(1) + " V");
-  $("b-volt-label").textContent = "Tegangan · " + BATTERY_CELLS + "S";
-  const vmin = CELL_MIN_V * BATTERY_CELLS, vmax = CELL_MAX_V * BATTERY_CELLS;
-  const vpct = volt == null ? 0 : Math.max(0, Math.min(100, ((volt - vmin) / (vmax - vmin)) * 100));
-  $("b-volt-bar").style.width = vpct + "%";
-  setText("hdr-batt", pct == null ? "—" : Math.round(pct) + "%");
+  const armed = d.armed === true;
+  const armEl = $("pill-arm");
+  armEl.textContent = armed ? "ARMED" : "DISARMED";
+  armEl.className = "pill" + (armed ? " connected" : "");
 
   const fsm = typeof d.fsm_state === "string" ? d.fsm_state : "";
-  const armed = d.armed === true ? "ARMED" : "DISARMED";
-  const mode = [d.mode, fsm, armed].filter((x) => typeof x === "string" && x).join(" · ");
-  const cls = FSM_BAD.has(fsm) ? "bad" : (FSM_WARN.has(fsm) || d.geofence === "GEOFENCE") ? "warn" : "";
-  setPill($("pill-mode"), mode || "—", cls);
+  $("pill-fault").hidden = fsm !== "FAULT";
 
-  const sig = finite(d.signal_ms);
-  setText("hdr-signal", sig == null ? "—" : (sig / 1000).toFixed(1) + " s");
+  const modeEl = $("pill-mode");
+  modeEl.textContent = (typeof d.mode === "string" && d.mode) ? d.mode : "—";
+  modeEl.className = "pill" + (fsm === "FAULT" ? " fault" : "");
 
-  pushTrack(finite(d.lat), finite(d.lon));
-  dirty = true;
-}
+  put("t-gerr", d.gate_error, " px");
+  put("t-gdist", d.gate_dist, " m");
+  put("t-bdist", d.box_dist != null ? d.box_dist : d.dock_dist, " m");
+  const gf = typeof d.geofence_status === "string" ? d.geofence_status : "—";
+  $("t-gf").textContent = gf;
+  $("t-gf").classList.toggle("dim", gf === "—");
+  const nt = num(d.n_tracks);
+  $("t-tracks").textContent = nt == null ? "—" : String(Math.round(nt));
+  const gn = num(d.gates_passed);
+  $("t-gate-n").textContent = gn == null ? "—" : String(Math.round(gn));
 
-function renderStepper(step) {
-  const idx = STEP_ORDER.indexOf(step);
-  const items = $("stepper").children;
-  for (let i = 0; i < items.length; i++) {
-    items[i].classList.toggle("done", i < idx);
-    items[i].classList.toggle("active", i === idx);
+  const yaw = num(d.yaw);
+  if (yaw != null) {
+    const needle = $("compass-needle");
+    if (needle) needle.setAttribute("transform", "rotate(" + yaw + " 60 60)");
+  }
+  const roll = num(d.roll), pitch = num(d.pitch);
+  const hp = $("horizon-plane");
+  if (hp) {
+    const r = roll == null ? 0 : roll;
+    const p = pitch == null ? 0 : pitch * 2;
+    hp.setAttribute("transform", "rotate(" + r + " 100 60) translate(0 " + p + ")");
+  }
+
+  const la = num(d.lat), lo = num(d.lon);
+  if (la != null && lo != null) {
+    $("coords").textContent = la.toFixed(6) + ", " + lo.toFixed(6);
+    pushTrack(la, lo);
   }
 }
 
-function setPill(el, text, cls) {
-  const label = el.lastChild && el.lastChild.nodeType === 3 ? el.lastChild : null;
-  if (label) label.textContent = " " + text;
-  else el.appendChild(document.createTextNode(" " + text));
-  el.className = "pill" + (cls ? " " + cls : "");
-}
-
-/* ---------------- formatting (null-safe) ---------------- */
-function finite(v) {
-  return typeof v === "number" && isFinite(v) ? v : null;
-}
-function fmt(v, digits, unit) {
-  const n = finite(v);
-  if (n == null) return "—";
-  return n.toFixed(digits) + (unit ? unit : "");
-}
-function setText(id, text) {
-  const el = $(id);
-  if (!el) return;
-  el.textContent = text;
-  el.classList.toggle("dim", text === "—");
-}
-function gpsText(fix, sats) {
-  const f = finite(fix), s = finite(sats);
-  if (f == null && s == null) return "—";
-  return (f == null ? "—" : Math.round(f)) + " · " + (s == null ? "—" : Math.round(s)) + " sat";
-}
-function posText(lat, lon) {
-  const a = finite(lat), b = finite(lon);
-  if (a == null || b == null) return "—";
-  return a.toFixed(6) + ", " + b.toFixed(6);
-}
-function geoText(g) {
-  return g === "OK" || g === "GEOFENCE" || g === "UNKNOWN" ? g : "—";
-}
-
-/* ---------------- track / radar ---------------- */
 function pushTrack(lat, lon) {
-  if (lat == null || lon == null) return;
-  if (lat === 0 && lon === 0) return;
-  track.push({ lat: lat, lon: lon });
+  const now = Date.now();
+  if (now - lastTrackPush < 200) return;  // <= 5 Hz
+  lastTrackPush = now;
+  if (!trackOrigin) trackOrigin = { lat, lon };
+  track.push({ lat, lon });
   if (track.length > 400) track.shift();
-  $("track-count").textContent = String(track.length);
+  trackDirty = true;
 }
 
-function projectTrack() {
-  const lat0 = track[0].lat, lon0 = track[0].lon;
-  const cosLat = Math.cos(lat0 * Math.PI / 180);
-  return track.map((p) => ({
-    x: (p.lon - lon0) * 111320 * cosLat,
-    y: (p.lat - lat0) * 110540,
+function vis(m) {
+  const frames = [m.frame_base64, m.secondary_base64];
+  for (let i = 0; i < 2; i++) {
+    const id = i + 1;
+    const el = $(id === 1 ? "video" : "video2");
+    const empty = el.nextElementSibling;
+    const fpsEl = $(id === 1 ? "fps1" : "fps2");
+    if (okB64(frames[i])) {
+      el.setAttribute("src", "data:image/jpeg;base64," + frames[i]);
+      const now = Date.now();
+      if (lastFrameAt[id] > 0) {
+        const inst = 1000 / Math.max(1, now - lastFrameAt[id]);
+        fpsEma[id] = fpsEma[id] > 0 ? fpsEma[id] * 0.8 + inst * 0.2 : inst;
+        if (now - fpsLast[id] > 250) {
+          fpsEl.textContent = Math.min(30, Math.round(fpsEma[id])) + " FPS";
+          fpsLast[id] = now;
+        }
+      }
+      lastFrameAt[id] = now;
+    }
+    // img hanya tampil setelah onload; selain itu NO FEED
+    el.onload = () => { el.style.display = "block"; if (empty) empty.style.display = "none"; };
+    el.onerror = () => { el.style.display = "none"; if (empty) empty.style.display = "flex"; };
+  }
+  const info = m.info || {};
+  const ns = typeof info.nav_status === "string" ? info.nav_status : "—";
+  $("nav-status1").textContent = ns;
+  $("nav-status2").textContent = ns;
+  const bad = ns === "CAM_FAULT" || ns === "TIMEOUT";
+  $("nav-status1").style.color = bad ? "#FF3B30" : "#FFFFFF";
+  $("nav-status2").style.color = bad ? "#FF3B30" : "#FFFFFF";
+  if (num(info.gate_error) != null) put("t-gerr", info.gate_error, " px");
+  if (num(info.gate_dist) != null) put("t-gdist", info.gate_dist, " m");
+  if (num(info.box_dist) != null || num(info.dock_dist) != null) put("t-bdist", info.box_dist != null ? info.box_dist : info.dock_dist, " m");
+  if (num(info.gates_passed) != null) $("t-gate-n").textContent = String(Math.round(info.gates_passed));
+  if (num(info.thrust) != null) {
+    const t = info.thrust;
+    put("t-thrust", t, "");
+    const bar = $("bar-thrust");
+    if (bar) {
+      const pct = Math.max(0, Math.min(100, Math.round(Math.abs(t) * 100)));
+      bar.style.width = pct + "%";
+      bar.style.background = t < 0 ? "#FF9500" : "#34C759";
+    }
+  }
+  if (num(info.yaw_deg) != null) {
+    const needle = $("compass-needle");
+    if (needle) needle.setAttribute("transform", "rotate(" + info.yaw_deg + " 60 60)");
+  }
+}
+
+function handle(data) {
+  if (typeof data !== "string") return false;
+  let m; try { m = JSON.parse(data); } catch (e) { return false; }
+  if (!m || typeof m !== "object") return false;
+  if (m.type === "telemetry") { tel(m.data || {}); return true; }
+  if (m.type === "vision_update") { vis(m); return true; }
+  return true;
+}
+
+/* ---- radar: grid + sumbu selalu tergambar ---- */
+function drawTrack() {
+  const c = $("track");
+  if (!c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const x = c.getContext("2d");
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, rOut = Math.min(w, h) / 2 - 14;
+  x.strokeStyle = "rgba(255,255,255,.06)"; x.lineWidth = 1;
+  for (let r = 0.25; r <= 1.0001; r += 0.25) {
+    x.beginPath(); x.arc(cx, cy, rOut * r, 0, 6.283185); x.stroke();
+  }
+  x.strokeStyle = "rgba(255,255,255,.14)";
+  x.beginPath();
+  x.moveTo(cx, cy - rOut); x.lineTo(cx, cy + rOut);
+  x.moveTo(cx - rOut, cy); x.lineTo(cx + rOut, cy);
+  x.stroke();
+  x.fillStyle = "rgba(255,255,255,.5)"; x.font = "10px sans-serif"; x.textAlign = "center";
+  x.fillText("N", cx, cy - rOut - 3);
+  x.fillText("S", cx, cy + rOut + 12);
+  x.textAlign = "left"; x.fillText("E", cx + rOut + 3, cy + 4);
+  x.textAlign = "right"; x.fillText("W", cx - rOut - 3, cy + 4);
+
+  if (!trackOrigin || track.length === 0) {
+    x.fillStyle = "rgba(255,255,255,.35)";
+    x.beginPath(); x.arc(cx, cy, 4, 0, 6.283185); x.fill();
+    return;
+  }
+  const cos = Math.cos(trackOrigin.lat * Math.PI / 180);
+  const pts = track.map((p) => ({
+    x: (p.lon - trackOrigin.lon) * 111320 * cos,
+    y: (p.lat - trackOrigin.lat) * 110540,
   }));
+  let m = 1;
+  for (const p of pts) m = Math.max(m, Math.abs(p.x), Math.abs(p.y));
+  const sc = (rOut - 8) / m;
+  x.strokeStyle = "rgba(52,199,85,.65)"; x.lineWidth = 2; x.lineJoin = "round";
+  x.beginPath();
+  pts.forEach((p, i) => {
+    const px = cx + p.x * sc, py = cy - p.y * sc;
+    i === 0 ? x.moveTo(px, py) : x.lineTo(px, py);
+  });
+  x.stroke();
+  const l = pts[pts.length - 1];
+  x.fillStyle = "#34C759";
+  x.beginPath(); x.arc(cx + l.x * sc, cy - l.y * sc, 4, 0, 6.283185); x.fill();
+}
+function startRenderLoop() {
+  if (trackTimer) return;
+  trackTimer = setInterval(() => { if (trackDirty) { trackDirty = false; drawTrack(); } }, 200);
 }
 
-function drawRadar() {
-  const c = $("map");
-  if (!c || !c.clientWidth) return;
-  const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = c.clientHeight;
-  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-  }
-  const ctx = c.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  if (track.length === 0) {
-    ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--label") || "#86868B";
-    ctx.font = "12px -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("Belum ada posisi GPS", w / 2, h / 2);
-    $("track-range").textContent = "—";
-    return;
-  }
-  const pts = projectTrack();
-  let maxAbs = 10;
-  for (const p of pts) maxAbs = Math.max(maxAbs, Math.abs(p.x), Math.abs(p.y));
-  const pad = 18;
-  const scale = (Math.min(w, h) / 2 - pad) / maxAbs;
-  const cx = w / 2, cy = h / 2;
-  const mx = (x) => cx + x * scale;
-  const my = (y) => cy - y * scale;
-
-  ctx.strokeStyle = "rgba(128,128,128,.18)";
-  ctx.lineWidth = 1;
-  for (let r = 0.25; r <= 1; r += 0.25) {
-    ctx.beginPath(); ctx.arc(cx, cy, (Math.min(w, h) / 2 - pad) * r, 0, Math.PI * 2); ctx.stroke();
-  }
-  const accent = "#0071E3";
-  ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.lineJoin = "round";
-  ctx.beginPath();
-  pts.forEach((p, i) => { if (i === 0) ctx.moveTo(mx(p.x), my(p.y)); else ctx.lineTo(mx(p.x), my(p.y)); });
-  ctx.stroke();
-
-  const last = pts[pts.length - 1];
-  ctx.fillStyle = "#34C759";
-  ctx.beginPath(); ctx.arc(mx(last.x), my(last.y), 4.5, 0, Math.PI * 2); ctx.fill();
-
-  if (lastYaw != null) {
-    const rad = lastYaw * Math.PI / 180;
-    const ax = mx(last.x) + Math.sin(rad) * 20;
-    const ay = my(last.y) - Math.cos(rad) * 20;
-    ctx.strokeStyle = "#FF9500"; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(mx(last.x), my(last.y)); ctx.lineTo(ax, ay); ctx.stroke();
-  }
-  $("track-range").textContent = maxAbs.toFixed(1) + " m";
-}
-
-/* ---------------- attitude + compass ---------------- */
-function fit(c) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = c.clientHeight;
-  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-  }
-  const ctx = c.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx: ctx, w: w, h: h };
-}
-
-function drawAttitude() {
-  const c = $("att");
-  if (!c || !c.clientWidth) return;
-  const { ctx, w, h } = fit(c);
-  ctx.clearRect(0, 0, w, h);
-  const roll = lastRoll, pitch = lastPitch;
-  if (roll == null || pitch == null) {
-    ctx.fillStyle = "#86868B"; ctx.font = "12px -apple-system, sans-serif";
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText("Menunggu data", w / 2, h / 2);
-    return;
-  }
-  const r = roll * Math.PI / 180;
-  const p = Math.max(-90, Math.min(90, pitch));
-  ctx.save();
-  ctx.translate(w / 2, h / 2);
-  ctx.rotate(-r);
-  ctx.translate(0, p * 1.1);
-  const span = Math.max(w, h) * 2;
-  ctx.fillStyle = "#2F80C8"; ctx.fillRect(-span, -span, span * 2, span);
-  ctx.fillStyle = "#8A5A2B"; ctx.fillRect(-span, 0, span * 2, span);
-  ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(-span, 0); ctx.lineTo(span, 0); ctx.stroke();
-  ctx.restore();
-
-  ctx.strokeStyle = "#FF9500"; ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(w / 2 - 24, h / 2); ctx.lineTo(w / 2 - 9, h / 2);
-  ctx.moveTo(w / 2 + 9, h / 2); ctx.lineTo(w / 2 + 24, h / 2);
-  ctx.moveTo(w / 2, h / 2 - 3); ctx.lineTo(w / 2, h / 2 + 3);
-  ctx.stroke();
-  ctx.fillStyle = "#86868B"; ctx.font = "10px -apple-system, sans-serif";
-  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-  ctx.fillText("R " + roll.toFixed(1) + "°", 7, h - 7);
-  ctx.textAlign = "right";
-  ctx.fillText("P " + pitch.toFixed(1) + "°", w - 7, h - 7);
-}
-
-function drawCompass() {
-  const c = $("comp");
-  if (!c || !c.clientWidth) return;
-  const { ctx, w, h } = fit(c);
-  ctx.clearRect(0, 0, w, h);
-  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 10;
-  ctx.strokeStyle = "rgba(128,128,128,.25)"; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-  if (lastYaw == null) {
-    ctx.fillStyle = "#86868B"; ctx.font = "12px -apple-system, sans-serif";
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText("—", cx, cy);
-    return;
-  }
-  const yaw = lastYaw;
-  const dirs = [["N", 0], ["E", 90], ["S", 180], ["W", 270]];
-  ctx.font = "700 10px -apple-system, sans-serif";
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  for (const d of dirs) {
-    const a = (d[1] - yaw) * Math.PI / 180 - Math.PI / 2;
-    ctx.fillStyle = d[0] === "N" ? "#FF3B30" : "#86868B";
-    ctx.fillText(d[0], cx + Math.cos(a) * (R - 12), cy + Math.sin(a) * (R - 12));
-  }
-  const rad = yaw * Math.PI / 180;
-  ctx.fillStyle = "#0071E3";
-  ctx.beginPath();
-  ctx.moveTo(cx + Math.sin(rad) * R * 0.72, cy - Math.cos(rad) * R * 0.72);
-  ctx.lineTo(cx + Math.sin(rad + 2.5) * 8, cy - Math.cos(rad + 2.5) * 8);
-  ctx.lineTo(cx + Math.sin(rad - 2.5) * 8, cy - Math.cos(rad - 2.5) * 8);
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#1D1D1F"; ctx.font = "700 11px -apple-system, sans-serif";
-  ctx.fillText(Math.round((yaw + 360) % 360) + "°", cx, cy + 18);
-}
-
-/* ---------------- rAF render loop ---------------- */
-function frameLoop() {
-  if (dirty && !$("dash").hidden) {
-    dirty = false;
-    drawAttitude(); drawCompass(); drawRadar();
-  }
-  requestAnimationFrame(frameLoop);
-}
-requestAnimationFrame(frameLoop);
-
-/* ---------------- timers ---------------- */
-setInterval(() => {
-  const now = Date.now();
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    if (now - lastValidMsgAt > 10000) {  // tunnel half-open: paksa sambung ulang
-      closeSocket();
-      scheduleReconnect();
-      return;
-    }
-    if (now - lastValidMsgAt > 4000) {
-      setStandby("ATERKIA ASV — Menunggu Data Kapal");
-    }
-    if (lastFrameAt > 0 && now - lastFrameAt > 2000) {
-      $("video-empty").hidden = false;
-    }
-  }
-}, 500);
-
-$("main-video").addEventListener("load", () => {
-  $("video-empty").hidden = true;
-  lastFrameAt = Date.now();
-});
-$("side-video").addEventListener("load", () => { $("side-empty").hidden = true; });
-
-/* ---------------- logo fallback ---------------- */
-function fallbackLogo(img) {
-  if (img.dataset.fallback === "2") {
-    img.removeAttribute("src");
-    img.style.display = "none";
-    const holder = img.parentElement;
-    if (holder && !holder.querySelector(".logo-svg")) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", "logo-svg");
-      svg.setAttribute("viewBox", "0 0 120 120");
-      svg.setAttribute("width", "120");
-      svg.setAttribute("height", "120");
-      svg.setAttribute("aria-label", "ATERKIA ASV");
-      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      c.setAttribute("cx", "60"); c.setAttribute("cy", "60"); c.setAttribute("r", "52");
-      c.setAttribute("fill", "#0071E3"); c.setAttribute("opacity", ".12");
-      const t = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      t.setAttribute("x", "60"); t.setAttribute("y", "68"); t.setAttribute("text-anchor", "middle");
-      t.setAttribute("font-family", "-apple-system, sans-serif"); t.setAttribute("font-weight", "700");
-      t.setAttribute("font-size", "30"); t.setAttribute("fill", "#0071E3");
-      t.textContent = "A";
-      svg.appendChild(c); svg.appendChild(t);
-      holder.insertBefore(svg, holder.firstChild);
-    }
-    return;
-  }
-  img.dataset.fallback = "2";
-  img.src = "./vendor/images/profile.webp";
-}
-$("standby-logo").addEventListener("error", (e) => fallbackLogo(e.target));
-$("mini-logo").addEventListener("error", (e) => fallbackLogo(e.target));
-
-/* ---------------- setup modal ---------------- */
-let lastOpenFocus = null;
-function openSetup() {
-  lastOpenFocus = document.activeElement;
-  $("setup-error").textContent = "";
-  $("setup-conn").textContent = "Status: " + connectionText();
-  $("ws-input").value = activeUrl || readStoredUrl() || "";
-  $("setup").hidden = false;
-  setTimeout(() => $("ws-input").focus(), 30);
-}
-function closeSetup() {
-  $("setup").hidden = true;
-  if (lastOpenFocus && lastOpenFocus.focus) lastOpenFocus.focus();
-}
-function connectionText() {
-  if (!ws) return "belum terhubung";
-  if (ws.readyState === WebSocket.OPEN) return "terhubung";
-  if (ws.readyState === WebSocket.CONNECTING) return "menghubungkan…";
-  return "terputus";
-}
-function saveUrl() {
-  const norm = normalizeWsUrl($("ws-input").value);
-  if (!norm) { $("setup-error").textContent = "URL tidak valid. Gunakan wss://host atau ws://host:port."; return; }
-  if (isBlockedMixedContent(norm)) {
-    $("setup-error").textContent = "Halaman HTTPS tidak bisa memakai ws:// ke host non-lokal. Gunakan wss://.";
-    return;
-  }
-  try { localStorage.setItem(STORAGE_KEY, norm); } catch (e) {}
-  hadValidUrl = true;
-  activeUrl = norm;
-  localStorage.removeItem("asv_ws");
-  closeSetup();
-  connect();
-}
-$("btn-save").addEventListener("click", saveUrl);
-$("btn-reset").addEventListener("click", () => {
-  try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem("asv_ws"); } catch (e) {}
-  hadValidUrl = false;
-  activeUrl = "";
-  $("ws-input").value = "";
-  $("setup-error").textContent = "";
-  closeSetup();
-  connect();
-});
-$("ws-input").addEventListener("keydown", (e) => { if (e.key === "Enter") saveUrl(); });
-$("setup-close").addEventListener("click", closeSetup);
-$("setup-backdrop").addEventListener("click", closeSetup);
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("setup").hidden) closeSetup();
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-    e.preventDefault(); openSetup();
-  }
-  if (e.key === "Tab" && !$("setup").hidden) {
-    const f = $("setup").querySelectorAll("input, button");
-    if (f.length === 0) return;
-    const first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  }
-});
-
-/* 5 klik logo mini dalam 2 detik */
-let logoClicks = [];
-$("logo-mini").addEventListener("click", () => {
-  const now = Date.now();
-  logoClicks = logoClicks.filter((t) => now - t < 2000);
-  logoClicks.push(now);
-  if (logoClicks.length >= 5) { logoClicks = []; openSetup(); }
-});
-
-window.addEventListener("resize", () => { dirty = true; });
-
-/* ---------------- boot ---------------- */
-renderStepper("start");
-if (qs.get("setup") === "1") {
-  setTimeout(openSetup, 100);
-}
-if (normalizeWsUrl(qs.get("ws") || "")) hadValidUrl = true;
-setStandby(hadValidUrl || localHost ? "ATERKIA ASV — Menunggu Koneksi Kapal" : "ATERKIA ASV — Siap Dihubungkan");
+/* ---- boot ---- */
+$("mini-logo").addEventListener("error", (ev) => { ev.currentTarget.style.display = "none"; });
+startRenderLoop();
+drawTrack();
 connect();
+window.addEventListener("resize", () => { trackDirty = true; drawTrack(); });
 </script>
 </body>
 </html>

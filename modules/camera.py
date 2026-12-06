@@ -34,11 +34,43 @@ def _candidate_indexes(preferred, exclude=None):
     return indexes
 
 
+def _open_path(path, width, height, fps):
+    """Buka node kamera lewat path symlink udev (mis. /dev/cam_front)."""
+    for backend in _backends():
+        cap = cv2.VideoCapture(path, backend)
+        if not cap.isOpened():
+            cap.release()
+            continue
+        try:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        except Exception:
+            pass
+        if width and height:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
+        if fps:
+            cap.set(cv2.CAP_PROP_FPS, float(fps))
+        for _ in range(5):
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                print(f"Kamera eksternal terbuka: {path} "
+                      f"(backend {backend}, {frame.shape[1]}x{frame.shape[0]})")
+                return cap, path
+        cap.release()
+    return None, None
+
 def open_camera(preferred=0, width=None, height=None, fps=None, exclude=None):
     """Return (cap, index) kamera yang benar-benar mengirim frame, else (None, None)."""
     env = os.environ.get("ASV_CAMERA")
     if env is not None and env.strip() != "":
         preferred = int(env) if env.strip().isdigit() else env.strip()
+
+    # path symlink udev (/dev/cam_front, /dev/asv_cam0, ...) dicoba langsung
+    if isinstance(preferred, str) and not preferred.isdigit():
+        cap, dev = _open_path(preferred, width, height, fps)
+        if cap is not None:
+            return cap, dev
+        print(f"PERINGATAN: path kamera {preferred} gagal, cari index numerik.")
 
     for idx in _candidate_indexes(preferred, exclude):
         for backend in _backends():

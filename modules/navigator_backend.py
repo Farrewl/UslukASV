@@ -13,29 +13,19 @@ import numpy as np
 import time, math, cv2, base64, threading, json, datetime
 import os
 
-try:
-    from PyQt5.QtCore import QThread, pyqtSignal
-except ImportError:
-    class QThread(threading.Thread):
-        def __init__(self, parent=None):
-            super().__init__(daemon=True)
-        def isRunning(self): return self.is_alive()
-        def wait(self, ms=None): self.join(None if ms is None else ms / 1000.0)
-        def terminate(self): pass
-    class pyqtSignal:
-        def __init__(self, *_types): self._slots = []
-        def connect(self, fn): self._slots.append(fn)
-        def disconnect(self, fn=None):
-            if fn is None: self._slots.clear()
-            elif fn in self._slots: self._slots.remove(fn)
-        def emit(self, payload):
-            for fn in list(self._slots):
-                try: fn(payload)
-                except Exception as e: print(f"signal err: {e}")
+GATE_ORIENT_LUMINANCE_TOL_PX = 30.0
 
-WAYPOINTS = []
-TUNING_FILE = cfg.TUNING_FILE
+def GATE_ORIENTATION_OK(red_cx, green_cx, tol=GATE_ORIENT_LUMINANCE_TOL_PX):
+    """Merah harus di kiri hijau. `red_cx - green_cx` negatif bila benar.
 
+    Toleransi `tol` px mengakomodasi silau yang menggeser centroid merah ke kanan.
+    Regresi B2: versi lama mewajibkan `-30 <= r-g <= 0` sehingga pasangan normal
+    (r-g = -sep, dengan sep > 30 px) selalu ditolak.
+    """
+    d = float(red_cx) - float(green_cx)
+    if not (d == d) or d in (float('inf'), float('-inf')):
+        return False
+    return d <= tol
 
 class Geofence:
     """Poligon arena ENU lokal (meter), pur dan dapat diuji tanpa GPS/Pixhawk.
@@ -169,8 +159,6 @@ class Staleness:
 class VisionOffboardNavigator:
     def __init__(self, config):
         self.config = config
-        self.waypoints = WAYPOINTS
-        self.current_waypoint_index = 0
         self.gate_model = self.box_model = self.red_dock_model = self.blue_box_model = None
 
         self.cap = None
@@ -190,6 +178,7 @@ class VisionOffboardNavigator:
         self.cmd_thrust = 0.0
         self.cmd_yaw = 0.0
         self.cmd_status = "INIT"
+        self._last_cmd_t = time.monotonic()
         self.failsafe_active = False
         self.last_hb_rx = time.monotonic()
         self._last_hb_tx = 0.0
@@ -232,8 +221,11 @@ class VisionOffboardNavigator:
         self._single_count = 0
         self._single_buoy = False
         self._temporal = {}
+        self._temporal_max_keys = 512
         self._gate_was_visible = False
         self._gate_passed = False
+        self.gates_passed = 0
+        self._last_gate_pass_t = 0.0
         self.frame_counter = 0
         self.last_detections = {}
         self.staleness = Staleness(frame_ttl_s=getattr(self.config, 'CAM_STALE_S', 0.5),
@@ -283,10 +275,6 @@ class VisionOffboardNavigator:
             self.mav_link = mav_label
             self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
             self._start_mav_forwarder()
-
-        self.signal_thread = threading.Thread(target=self._signal_monitor_loop, daemon=True)
-        self.redis_publish_thread = threading.Thread(target=self._redis_publish_loop, daemon=True)
-        self.redis_stop_event = threading.Event()
 
     # ============================================================ MAVLink helpers
     def _mav_write(self, label, fn):
@@ -388,6 +376,9 @@ class VisionOffboardNavigator:
                 thrust, yaw = self.cmd_thrust, self.cmd_yaw
                 if self.failsafe_active or self._batt_failsafe or self._geofence_active:
                     thrust = 0.0
+            # B5: command basi tidak boleh terus menggerakkan thruster.
+            if not self._command_is_fresh():
+                thrust = 0.0
             if self.master:
                 if thrust < -0.05:
                     self._set_attitude_target(0.0, yaw)
@@ -399,12 +390,25 @@ class VisionOffboardNavigator:
                     self._last_hb_tx = t0
             time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - t0)))
 
+    def _command_is_fresh(self):
+        """True bila command misi terakhir masih dalam TTL (detik).
+
+        Loop visi bisa macet (reopen kamera, inferensi lambat). Tanpa TTL,
+        thread kontrol 30 Hz akan terus mengirim thrust terakhir. Basi -> 0.
+        """
+        ttl = float(getattr(self.config, 'CMD_TTL_S', 0.4))
+        return (time.monotonic() - getattr(self, '_last_cmd_t', 0.0)) <= ttl
+
     def _check_battery_failsafe(self):
         v, pct = self.current_voltage, self.current_battery_pct
         if v is None and pct is None:
             return
-        low = (v is not None and v < getattr(self.config, 'BATTERY_MIN_V', 10.5)) or \
-              (pct is not None and pct < getattr(self.config, 'BATTERY_MIN_PCT', 20.0))
+        cells = int(getattr(self.config, 'BATT_CELLS', 4))
+        min_cell_v = float(getattr(self.config, 'BATT_MIN_CELL_V', 3.3))
+        min_v = cells * min_cell_v
+        hyst_v = float(getattr(self.config, 'BATT_HYST_V', 0.3))
+        low = (v is not None and v < (min_v if not self._batt_failsafe else min_v + hyst_v)) or \
+              (pct is not None and pct < float(getattr(self.config, 'BATT_MIN_PCT', 20.0)))
         if low and not self._batt_low_since:
             self._batt_low_since = time.monotonic()
         elif not low:
@@ -535,7 +539,33 @@ class VisionOffboardNavigator:
                                       json.dumps({"type": "telemetry", "data": data}))
 
     # ============================================================ main run
-    def run(self, data_signal):
+    def _wait_ready(self):
+        """Tunggu telemetri + kamera + geofence valid, dibatasi READY_TIMEOUT_S.
+
+        B4: pakai jam monotonic, bukan `time.time`, supaya perubahan jam sistem
+        (NTP/NUC) tidak membuat fase READY menggantung tanpa batas. Gagal
+        timeout = FAULT, tanpa arm ulang otomatis.
+        """
+        timeout = float(getattr(self.config, 'READY_TIMEOUT_S', 30.0))
+        deadline = time.monotonic() + timeout
+        while self.running and self.state == "READY":
+            self._publish_telemetry()
+            telem_ok = self.master is not None and \
+                (time.monotonic() - self.last_hb_rx) <= 2.0
+            cam_ok = getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
+            gf_ok = (self.geofence.status == "OK") or \
+                (getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False)
+                 and self.geofence.status in ("OK", "UNKNOWN"))
+            if telem_ok and cam_ok and gf_ok:
+                return True
+            if time.monotonic() > deadline:
+                print(f"FATAL: READY timeout {timeout:.0f} s "
+                      f"(telem={telem_ok} cam={cam_ok} gf={gf_ok})")
+                return False
+            time.sleep(0.1)
+        return False
+
+    def run(self):
         if not getattr(self, "vision_ok", True):
             print("FATAL: model visi gagal dimuat; menolak start navigasi.")
             self._cleanup()
@@ -549,9 +579,6 @@ class VisionOffboardNavigator:
         print("Menunggu command start (token) atau ASV_AUTOSTART=1 ...")
         self.running = True
         self.last_hb_rx = time.monotonic()
-        for th in (self.redis_publish_thread, self.signal_thread):
-            if not th.is_alive():
-                th.start()
         self.state = "DISARMED"
         if self.redis_client:
             self._cmd_thread = threading.Thread(target=self._ws_command_loop, daemon=True)
@@ -570,18 +597,7 @@ class VisionOffboardNavigator:
 
         # READY: telemetri + kamera + geofence harus valid sebelum arm
         self.state = "READY"
-        while self.running and self.state == "READY":
-            self._publish_telemetry()
-            telem_ok = self.master is not None and \
-                (time.monotonic() - self.last_hb_rx) <= 2.0
-            cam_ok = getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
-            gf_ok = (self.geofence.status == "OK") or \
-                (getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False)
-                 and self.geofence.status in ("OK", "UNKNOWN"))
-            if telem_ok and cam_ok and gf_ok:
-                break
-            time.sleep(0.1)
-        if self.state != "READY" or not self.running:
+        if not self._wait_ready():
             self.state = "FAULT"
             print("FATAL: READY gagal (telemetri/kamera/geofence belum valid).")
             self._cleanup()
@@ -613,7 +629,9 @@ class VisionOffboardNavigator:
                 dt = max(0.001, now - self.last_loop_t)
                 self.last_loop_t = now
                 self._publish_telemetry(); self._update_secondary()
-                self._fps = 30.0 / max(dt, 0.0001)
+                inst_fps = 1.0 / max(dt, 0.001)
+                self._fps = (self._fps * 0.8 + inst_fps * 0.2) if self._fps > 0 else inst_fps
+                self._fps = min(60.0, self._fps)
 
                 ret, frame_high_res = self.cap.read() if self.cap else (False, None)
                 fresh = self.staleness.mark_frame(ret)
@@ -677,6 +695,7 @@ class VisionOffboardNavigator:
                     self.cmd_thrust = thrust
                     self.cmd_yaw = target_yaw
                     self.cmd_status = print_status
+                    self._last_cmd_t = time.monotonic()
 
                 buoy_counts = self._visualize(frame, detections, best_gate, best_box, best_red_box)
                 gate_err = None
@@ -693,8 +712,6 @@ class VisionOffboardNavigator:
                     "thrust": round(thrust, 2), "fps": self._fps,
                 }
                 self._stream_frame(frame, print_status, buoy_counts)
-                data_signal.emit({"lat": self.current_lat or 0.0, "lon": self.current_lon or 0.0,
-                                  "yaw_deg": math.degrees(target_yaw), "state": self.current_state})
                 time.sleep(max(0.01, 1.0 / self.config.OFFBOARD_STREAM_RATE_HZ - (time.time() - now)))
         finally:
             self._cleanup()
@@ -719,11 +736,16 @@ class VisionOffboardNavigator:
                 else:
                     err = self._calculate_yaw_error(gate, gate_dist)
                     corr = self.yaw_pid.update(err, dt)
-                    gain = rc.gate_p_gain(gate_dist, abs(err * self.config.FOCAL_LENGTH_PX))
+                    # addendum C: gain fuzzy memakai lebar referensi lama agar
+                    # penjadwalan gain tidak bergeser setelah GATE_WIDTH_METERS=2.0
+                    fuzzy_dist = gate_dist * (
+                        self.config.FUZZY_REF_GATE_WIDTH_M / self.config.GATE_WIDTH_METERS)
+                    gain = rc.gate_p_gain(fuzzy_dist, abs(err * self.config.FOCAL_LENGTH_PX))
                     target_yaw = self._normalize_angle(target_yaw + corr * gain)
                     thrust = self.config.THRUST_VALUE
                     status = "GATE_TRACK"
                     if gate_dist < 2.0 and getattr(self.config, 'MISSION_ENABLED', False) and self._gate_passed:
+                        self._gate_passed = False  # B3: satu gerbang -> satu hitungan
                         self._set_state_and_publish("APPROACH_BOX_SEARCH")
             else:
                 target_yaw = self._normalize_angle(target_yaw + math.radians(20) * dt)
@@ -859,6 +881,10 @@ class VisionOffboardNavigator:
                 detections.setdefault(cls, []).append(
                     {'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
                      'box': (x1, y1, x2, y2), 'area': w * h, 'conf': conf})
+        # B6: batasi cache konfirmasi temporal agar tidak tumbuh sepanjang misi
+        limit = getattr(self, '_temporal_max_keys', 512)
+        while len(self._temporal) > limit:
+            self._temporal.pop(next(iter(self._temporal)))
         if not detections and self._det_hold < self.config.DETECTION_HOLD_FRAMES:
             self._det_hold += 1
             return self.staleness.get_cache()
@@ -893,13 +919,20 @@ class VisionOffboardNavigator:
         if not pair:
             return None, float('inf')
         r, g = pair
-        # validasi orientasi gerbang: merah di kiri, hijau di kanan (toleransi silau 30 px)
-        if not (-30 <= (r['cx'] - g['cx']) <= 0):
+        # B2: gerbang valid bila merah di kiri hijau, toleransi silau 30 px
+        # (r.cx - g.cx) bernilai negatif normal, positif kecil hanya untuk silau.
+        if not GATE_ORIENTATION_OK(r['cx'], g['cx']):
             return None, float('inf')
-        # gate-pass detection
+        # B3: gate-pass detection dengan hitungan + cooldown
         if sep > getattr(self.config, 'GATE_PASS_PIXEL_W', 500) or \
                 max(r['cy'], g['cy']) > self.processing_height - 30:
-            self._gate_passed = True
+            now_t = time.time()
+            cooling = (now_t - self._last_gate_pass_t) < \
+                float(getattr(self.config, 'GATE_PASS_COOLDOWN_S', 3.0))
+            if not (self._gate_passed and cooling):
+                self._gate_passed = True
+                self._last_gate_pass_t = now_t
+                self.gates_passed = getattr(self, 'gates_passed', 0) + 1
         dist = rc.estimate_distance(sep, self.config.GATE_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
         return pair, dist
 
@@ -1002,16 +1035,14 @@ class VisionOffboardNavigator:
                 self.mav_link = label
                 self._mav_write("request_streams", lambda: mav_mod.request_streams(m))
                 self._start_mav_forwarder()
-                self.last_hb_rx = time.time()
-                print(f"Serial reconnected: {label}")
-                if self.running:
-                    self._prepare_for_offboard()
+                self.last_hb_rx = time.monotonic()  # B4: watchdog memakai monotonic
+                print(f"Serial reconnected: {label} (tidak auto-arm)")
+                if self.running and self.state == "RUNNING":
+                    # B4/P0-6: jangan arm otomatis; operator harus kirim start lagi.
+                    self.start_requested.clear()
+                    self.state = "READY"
         finally:
             self._reconnecting = False
-
-    def _signal_monitor_loop(self):
-        while self.running and not self.redis_stop_event.is_set():
-            time.sleep(1.0)
 
     def _ws_command_loop(self):
         """Konsumsi command ber-token dari bus (web.py sudah memvalidasi token)."""
@@ -1045,10 +1076,6 @@ class VisionOffboardNavigator:
                 self._disarm()
                 self.state = "FAULT"
                 self.running = False
-
-    def _redis_publish_loop(self):
-        while self.running and not self.redis_stop_event.is_set():
-            time.sleep(0.2)
 
     def _open_secondary(self):
         self._cap2_retry = time.time()
@@ -1088,7 +1115,6 @@ class VisionOffboardNavigator:
             return
         self._cleanup_done = True
         self.running = False
-        self.redis_stop_event.set()
         if self.master:
             for _ in range(5):
                 self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
@@ -1111,13 +1137,12 @@ class VisionOffboardNavigator:
         print("Cleanup selesai (thrust=0, disarm, serial ditutup)")
 
 
-class NavigatorThread(QThread):
-    newData = pyqtSignal(dict)
-    def __init__(self, waypoints):
-        super().__init__()
+class NavigatorThread(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True, name="navigator")
         self.config = cfg.Config()
         self.navigator = VisionOffboardNavigator(self.config)
     def run(self):
-        self.navigator.run(self.newData)
+        self.navigator.run()
     def stop(self):
         self.navigator.stop()
