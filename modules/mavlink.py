@@ -23,13 +23,17 @@ def list_candidates(preferred=None):
     if preferred and preferred != "auto":
         found.append(preferred)
     if _list_ports is not None:
+        scored = []
         for p in _list_ports.comports():
             dev = p.device
             if dev.startswith(SKIP) or dev in found:
                 continue
             desc = f"{p.description} {p.manufacturer} {p.hwid}".lower()
             score = 1 if any(h in desc for h in HINTS) else 0
-            found.append(dev if score else dev)
+            scored.append((score, dev))
+        scored.sort(key=lambda t: t[0], reverse=True)
+        for _, dev in scored:
+            found.append(dev)
     if os.name != "nt":
         for dev in sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/ttyUSB*")):
             if dev not in found:

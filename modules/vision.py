@@ -37,6 +37,29 @@ def _letterbox(img, new_shape=(256, 256), stride=32):
                              cv2.BORDER_CONSTANT, value=(114, 114, 114))
     return img, r, (left, top)
 
+def _as_rows(out):
+    """Normalisasi keluaran ONNX YOLO menjadi bentuk (N, 4+nc).
+
+    Model di repo ini keluarnya bisa [1,N,F] maupun [1,F,N] dengan F = 4+nc
+    (nc 1..3: box_hijau 5, buoy 6, blue/red box 5/7). Heuristik: bila dimensi
+    terkecil (selain batch) adalah jumlah fitur (4+nc) dan cukup kecil, maka
+    fitur ada di axis 0 dan perlu transposisi. Return None bila tak dikenali.
+    """
+    arr = np.squeeze(np.asarray(out))
+    if arr.ndim == 3 and arr.shape[0] == 1:
+        arr = arr.reshape(arr.shape[1], arr.shape[2])
+    if arr.ndim != 2 or arr.size == 0:
+        return None
+    rows, cols = arr.shape
+    if 1 <= rows - 4 <= 3 and rows <= cols:
+        arr = arr.T
+    arr = np.asarray(arr, dtype=np.float32)
+    if arr.ndim != 2 or not (5 <= arr.shape[1] <= 7) or arr.shape[0] < 1:
+        return None
+    if not np.all(np.isfinite(arr[:, :5])):
+        return None
+    return arr
+
 
 class OnnxYOLO:
     def __init__(self, model_path):
@@ -72,13 +95,8 @@ class OnnxYOLO:
         self.net.setInput(blob)
         out = self.net.forward()
 
-        arr = np.squeeze(np.asarray(out))
-        if arr.ndim == 1:
-            return [_Result([])]
-        # bentuk ONNX bisa [1, N, 6] atau [1, 6, N]; pastikan bentuk (N,6)
-        if arr.shape[0] == 6 and arr.shape[1] != 6:
-            arr = arr.T
-        if arr.ndim != 2 or arr.shape[1] < 5:
+        arr = _as_rows(out)
+        if arr is None:
             return [_Result([])]
 
         boxes = arr[:, :4]

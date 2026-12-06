@@ -23,7 +23,7 @@ class Config:
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
-        self.CAMERA_MIRROR = saved_params.get('CAMERA_MIRROR', False)  # kamera TIDAK di-mirror (flip horizontal)
+        self.CAMERA_MIRROR = saved_params.get('CAMERA_MIRROR', True)  # kamera TIDAK di-mirror (flip horizontal)
         self.AUTONOMOUS_NAV = True  # True = navigasi otonom berbasis visual (tidak tergantung GPS/waypoint)
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
         self.GEOFENCE_POLYGON_ENU = saved_params.get('GEOFENCE_POLYGON_ENU', [])  # list [x, y] ENU meter relative to first fix
@@ -67,6 +67,7 @@ class Config:
         self.BATTERY_MIN_PCT = saved_params.get('BATTERY_MIN_PCT', 20.0)
         self.BATTERY_HOLD_S = saved_params.get('BATTERY_HOLD_S', 3.0)
         self.SEARCH_TIMEOUT_S = saved_params.get('SEARCH_TIMEOUT_S', 30.0)
+        self.READY_TIMEOUT_S = saved_params.get('READY_TIMEOUT_S', 30.0)
         self.MAV_SOURCE_SYSTEM = int(os.environ.get('MAV_SOURCE_SYSTEM', '241'))
 
         # Vision Global
@@ -123,5 +124,6 @@ class Config:
         self.BOX_ASPECT_MAX = saved_params.get('BOX_ASPECT_MAX', 2.5)
         self.GATE_VERTICAL_TOL_PX = saved_params.get('GATE_VERTICAL_TOL_PX', 110)
         self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 500)
+        self.GATE_PASS_COOLDOWN_S = saved_params.get('GATE_PASS_COOLDOWN_S', 3.0)
         self.SECONDARY_CAMERA_INDEX = saved_params.get('SECONDARY_CAMERA_INDEX', 2)
         self.SESSION_VIDEO_FPS = saved_params.get('SESSION_VIDEO_FPS', 10.0)

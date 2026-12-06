@@ -37,6 +37,20 @@ WAYPOINTS = []
 TUNING_FILE = cfg.TUNING_FILE
 
 
+GATE_ORIENT_LUMINANCE_TOL_PX = 30.0
+
+def GATE_ORIENTATION_OK(red_cx, green_cx, tol=GATE_ORIENT_LUMINANCE_TOL_PX):
+    """Merah harus di kiri hijau. `red_cx - green_cx` negatif bila benar.
+
+    Toleransi `tol` px mengakomodasi silau yang menggeser centroid merah ke kanan.
+    Regresi B2: versi lama mewajibkan `-30 <= r-g <= 0` sehingga pasangan normal
+    (r-g = -sep, dengan sep > 30 px) selalu ditolak.
+    """
+    d = float(red_cx) - float(green_cx)
+    if not (d == d) or d in (float('inf'), float('-inf')):
+        return False
+    return d <= tol
+
 class Geofence:
     """Poligon arena ENU lokal (meter), pur dan dapat diuji tanpa GPS/Pixhawk.
 
@@ -232,8 +246,11 @@ class VisionOffboardNavigator:
         self._single_count = 0
         self._single_buoy = False
         self._temporal = {}
+        self._temporal_max_keys = 512
         self._gate_was_visible = False
         self._gate_passed = False
+        self.gates_passed = 0
+        self._last_gate_pass_t = 0.0
         self.frame_counter = 0
         self.last_detections = {}
         self.staleness = Staleness(frame_ttl_s=getattr(self.config, 'CAM_STALE_S', 0.5),
@@ -535,6 +552,32 @@ class VisionOffboardNavigator:
                                       json.dumps({"type": "telemetry", "data": data}))
 
     # ============================================================ main run
+    def _wait_ready(self):
+        """Tunggu telemetri + kamera + geofence valid, dibatasi READY_TIMEOUT_S.
+
+        B4: pakai jam monotonic, bukan `time.time`, supaya perubahan jam sistem
+        (NTP/NUC) tidak membuat fase READY menggantung tanpa batas. Gagal
+        timeout = FAULT, tanpa arm ulang otomatis.
+        """
+        timeout = float(getattr(self.config, 'READY_TIMEOUT_S', 30.0))
+        deadline = time.monotonic() + timeout
+        while self.running and self.state == "READY":
+            self._publish_telemetry()
+            telem_ok = self.master is not None and \
+                (time.monotonic() - self.last_hb_rx) <= 2.0
+            cam_ok = getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
+            gf_ok = (self.geofence.status == "OK") or \
+                (getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False)
+                 and self.geofence.status in ("OK", "UNKNOWN"))
+            if telem_ok and cam_ok and gf_ok:
+                return True
+            if time.monotonic() > deadline:
+                print(f"FATAL: READY timeout {timeout:.0f} s "
+                      f"(telem={telem_ok} cam={cam_ok} gf={gf_ok})")
+                return False
+            time.sleep(0.1)
+        return False
+
     def run(self, data_signal):
         if not getattr(self, "vision_ok", True):
             print("FATAL: model visi gagal dimuat; menolak start navigasi.")
@@ -570,18 +613,7 @@ class VisionOffboardNavigator:
 
         # READY: telemetri + kamera + geofence harus valid sebelum arm
         self.state = "READY"
-        while self.running and self.state == "READY":
-            self._publish_telemetry()
-            telem_ok = self.master is not None and \
-                (time.monotonic() - self.last_hb_rx) <= 2.0
-            cam_ok = getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
-            gf_ok = (self.geofence.status == "OK") or \
-                (getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False)
-                 and self.geofence.status in ("OK", "UNKNOWN"))
-            if telem_ok and cam_ok and gf_ok:
-                break
-            time.sleep(0.1)
-        if self.state != "READY" or not self.running:
+        if not self._wait_ready():
             self.state = "FAULT"
             print("FATAL: READY gagal (telemetri/kamera/geofence belum valid).")
             self._cleanup()
@@ -613,7 +645,9 @@ class VisionOffboardNavigator:
                 dt = max(0.001, now - self.last_loop_t)
                 self.last_loop_t = now
                 self._publish_telemetry(); self._update_secondary()
-                self._fps = 30.0 / max(dt, 0.0001)
+                inst_fps = 1.0 / max(dt, 0.001)
+                self._fps = (self._fps * 0.8 + inst_fps * 0.2) if self._fps > 0 else inst_fps
+                self._fps = min(60.0, self._fps)
 
                 ret, frame_high_res = self.cap.read() if self.cap else (False, None)
                 fresh = self.staleness.mark_frame(ret)
@@ -724,6 +758,7 @@ class VisionOffboardNavigator:
                     thrust = self.config.THRUST_VALUE
                     status = "GATE_TRACK"
                     if gate_dist < 2.0 and getattr(self.config, 'MISSION_ENABLED', False) and self._gate_passed:
+                        self._gate_passed = False  # B3: satu gerbang -> satu hitungan
                         self._set_state_and_publish("APPROACH_BOX_SEARCH")
             else:
                 target_yaw = self._normalize_angle(target_yaw + math.radians(20) * dt)
@@ -859,6 +894,10 @@ class VisionOffboardNavigator:
                 detections.setdefault(cls, []).append(
                     {'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
                      'box': (x1, y1, x2, y2), 'area': w * h, 'conf': conf})
+        # B6: batasi cache konfirmasi temporal agar tidak tumbuh sepanjang misi
+        limit = getattr(self, '_temporal_max_keys', 512)
+        while len(self._temporal) > limit:
+            self._temporal.pop(next(iter(self._temporal)))
         if not detections and self._det_hold < self.config.DETECTION_HOLD_FRAMES:
             self._det_hold += 1
             return self.staleness.get_cache()
@@ -893,13 +932,20 @@ class VisionOffboardNavigator:
         if not pair:
             return None, float('inf')
         r, g = pair
-        # validasi orientasi gerbang: merah di kiri, hijau di kanan (toleransi silau 30 px)
-        if not (-30 <= (r['cx'] - g['cx']) <= 0):
+        # B2: gerbang valid bila merah di kiri hijau, toleransi silau 30 px
+        # (r.cx - g.cx) bernilai negatif normal, positif kecil hanya untuk silau.
+        if not GATE_ORIENTATION_OK(r['cx'], g['cx']):
             return None, float('inf')
-        # gate-pass detection
+        # B3: gate-pass detection dengan hitungan + cooldown
         if sep > getattr(self.config, 'GATE_PASS_PIXEL_W', 500) or \
                 max(r['cy'], g['cy']) > self.processing_height - 30:
-            self._gate_passed = True
+            now_t = time.time()
+            cooling = (now_t - self._last_gate_pass_t) < \
+                float(getattr(self.config, 'GATE_PASS_COOLDOWN_S', 3.0))
+            if not (self._gate_passed and cooling):
+                self._gate_passed = True
+                self._last_gate_pass_t = now_t
+                self.gates_passed = getattr(self, 'gates_passed', 0) + 1
         dist = rc.estimate_distance(sep, self.config.GATE_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
         return pair, dist
 

@@ -170,7 +170,10 @@ pub unsafe extern "C" fn gv_pair_gate_advanced(
     reds: *const f64, r_cnt: i32, greens: *const f64, g_cnt: i32,
     vert_tol: f64, out_r: *mut i32, out_g: *mut i32, out_w: *mut f64,
 ) -> i32 {
-    if reds.is_null() || greens.is_null() || r_cnt <= 0 || g_cnt <= 0 { return 0; }
+    // B12: sanity clamp counts to prevent UB in from_raw_parts or OOM
+    if reds.is_null() || greens.is_null() || r_cnt <= 0 || g_cnt <= 0 || r_cnt > 1024 || g_cnt > 1024 {
+        return 0;
+    }
     let r_s = std::slice::from_raw_parts(reds, (r_cnt * 5) as usize);
     let g_s = std::slice::from_raw_parts(greens, (g_cnt * 5) as usize);
     let (mut br, mut bg, mut bw, mut bdy) = (-1, -1, -1.0, f64::INFINITY);
