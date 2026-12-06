@@ -25,15 +25,6 @@ class _FakeMaster:
         self.armed = False
 
 
-class _DeadThread:
-    def is_alive(self): return True
-    def join(self, *a): pass
-
-
-class _Signal:
-    def emit(self, payload): pass
-
-
 def _nav(master=None):
     n = VisionOffboardNavigator.__new__(VisionOffboardNavigator)
     n.config = cfg.Config()
@@ -95,9 +86,6 @@ def _nav(master=None):
     n.flip_camera = False
     n.gate_model = n.box_model = n.red_dock_model = n.blue_box_model = None
     n._main_read_fail = 0
-    n.redis_publish_thread = _DeadThread()
-    n.signal_thread = _DeadThread()
-    n.redis_stop_event = threading.Event()
     n._cleanup_done = False
     n.forwarder = None
     n.control_thread = None
@@ -107,7 +95,7 @@ def _nav(master=None):
 
 
 def _run_short(n, seconds=0.5):
-    t = threading.Thread(target=n.run, args=(_Signal(),), daemon=True)
+    t = threading.Thread(target=n.run, daemon=True)
     t.start()
     time.sleep(seconds)
     n.running = False

@@ -15,9 +15,7 @@ rust/target/
 
 # Runtime output & data lapangan
 captures/
-data/captures/
-data/waypoint_captures/
-data/monitor/
+data/
 *.log
 
 # Rahasia & konfigurasi lokal
@@ -30,4 +28,3 @@ data/monitor/
 Thumbs.db
 .vscode/
 .idea/
-CLAUDE

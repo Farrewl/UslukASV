@@ -1,62 +1,39 @@
-# Panduan Deployment Dashboard & Tunnel Aterkia ASV
+# Panduan Deployment Dashboard & Monitoring Aterkia ASV
 
-Langkah-langkah untuk menjalankan dashboard monitoring secara online dan otomatis terhubung ke kapal.
+Dokumen ini menjelaskan cara menjalankan dashboard monitoring Aterkia ASV untuk pengujian lokal maupun penilaian TSI.
 
-## 1. Persiapan Aset Web
-1. Logo standby: `web/profile.webp` (sudah ada di repo). Cadangan: `web/vendor/images/profile.webp`.
-2. Statis murni — tanpa CDN, tanpa font eksternal; aman dipakai offline.
+## 1. Akses Dashboard Lokal / LAN
 
-## 2. Deploy ke Vercel (Static Site)
-Dashboard dapat diakses dari mana saja tanpa menyalakan server Python di laptop juri.
+Dashboard Aterkia ASV bersifat **monitor-only statis murni** (tanpa CDN, tanpa dependency eksternal, tanpa font pihak ketiga) dan bekerja sepenuhnya offline di jaringan lokal.
 
-1. **Push ke GitHub**:
-   ```bash
-   git push origin dev/ibnu              # repo tim (asv_backend)
-   git push public dev/ibnu:main         # repo pribadi (UslukASV)
-   ```
-   Jangan push ke `main` di `asv_backend` (lihat `CLAUDE.md`).
-2. **Konek ke Vercel**:
-   - Buka [vercel.com](https://vercel.com), buat project baru, dan impor repository `asv_backend`.
-   - **Root Directory**: Ubah menjadi `web`.
-   - **Framework Preset**: Pilih `Other`.
-   - **Build Command**: Kosongkan (atau biarkan default).
-   - **Output Directory**: Kosongkan (otomatis folder `web` itu sendiri).
-3. **Domain**: Vercel akan memberikan URL (misal: `asv-aterkia.vercel.app`). Juri cukup membuka URL ini.
+1. **Dari NUC**:
+   Buka browser di NUC: `http://localhost:8080`
+2. **Dari Laptop / Tablet Tim / Juri**:
+   Sambungkan perangkat ke Wi-Fi / LAN kapal yang sama dengan NUC, lalu buka:
+   `http://<IP-NUC>:8080`
 
-## 3. Setup Tunnel Permanen (Cloudflared) di Kapal
-Agar dashboard di internet bisa menghubungi NUC di dalam jaringan lokal kapal (melalui firewall/NAT), gunakan Cloudflare Tunnel.
+Dashboard akan otomatis tersambung ke WebSocket `ws://<IP-NUC>:8765/` (fallback `:8766`).
 
-1. **Instal Cloudflared** di NUC:
-   ```bash
-   curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-   sudo dpkg -i cloudflared.deb
-   ```
-2. **Buat Tunnel**:
-   ```bash
-   cloudflared tunnel login
-   cloudflared tunnel create aterkia-asv
-   ```
-3. **Konfigurasi Routing**:
-   Hubungkan hostname permanen ke port WebSocket lokal (`8765`):
-   ```bash
-   cloudflared tunnel route dns aterkia-asv ws-aterkia.domain-anda.com
-   ```
-4. **Jalankan Tunnel**:
-   Buat file `config.yml` untuk cloudflared:
-   ```yaml
-   tunnel: aterkia-asv
-   credentials-file: /home/ibnu/.cloudflared/<ID-TUNNEL>.json
-   ingress:
-     - hostname: ws-aterkia.domain-anda.com
-       service: ws://localhost:8765
-     - service: http_status:404
-   ```
-   Jalankan otomatis saat startup menggunakan systemd atau screen.
+## 2. Fitur Control Station (Dark Theme)
 
-## 4. Cara Menjalankan Sistem
-1. Jalankan tunnel di kapal.
-2. Jalankan `./run.sh` (program navigasi).
-3. Buka URL Vercel di browser laptop juri. Dashboard otomatis tersambung setelah data pertama diterima.
+- **Top Bar**: Single Arm/Disarm badge, FAULT indicator (muncul saat darurat), Flight Mode, indikator Baterai (V & %), dan Heartbeat latency.
+- **Dual Viewport Kamera**:
+  - `CAM 1`: Kamera utama depan
+  - `CAM 2 · SIDE`: Kamera samping / bawah
+  - Indikator FPS real-time (max 30 FPS client EMA) dan nav-status. Frame tidak patah (gambar disembunyikan sampai payload base64 valid dimuat penuh).
+- **Instrumen Grafis**:
+  - Kompas SVG (orientasi needle yaw real-time)
+  - Artificial Horizon SVG (roll & pitch plane)
+  - Canvas Radar: Lintasan jalur kapal (lat/lon ENU) dengan ring lingkaran dan sumbu N/S/E/W yang selalu tergambar meskipun kapal belum bergerak.
 
----
-*Tips: URL WebSocket lain bisa dipaksa lewat parameter `?ws=wss://alamat-lain.com`. Modal setup manual: tambahkan `?setup=1`, Ctrl+K, atau 5× klik logo.*
+## 3. Cara Menjalankan Sistem
+
+```bash
+# 1. Jalankan program navigasi utama
+./run.sh
+
+# 2. Buka dashboard di browser
+http://<IP-NUC>:8080
+```
+
+`run.sh` akan secara otomatis mengaktifkan virtualenv `.venv`, memuat `.env` jika ada, memeriksa status geofence (dengan warning keras jika belum dikonfigurasi), dan menjalankan `main.py`.

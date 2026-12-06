@@ -5,123 +5,115 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ATERKIA ASV</title>
 <style>
-  :root{--bg:#F5F5F7;--card:#FFFFFF;--line:rgba(0,0,0,.08);--label:#86868B;--fg:#1D1D1F;
-        --blue:#0071E3;--green:#34C759;--orange:#FF9500;--red:#FF3B30}
+  :root{--bg:#0B0E14;--card:#121722;--line:rgba(255,255,255,.08);--label:#8A8F98;--fg:#F5F5F7;
+        --green:#34C759;--orange:#FF9500;--red:#FF3B30}
   *{box-sizing:border-box}
   [hidden]{display:none !important}
-  html,body{margin:0;height:100%}
+  html,body{margin:0;height:100dvh}
   body{
     background:var(--bg);color:var(--fg);overflow:hidden;
-    font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;
+    font:14px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;
     -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
-    display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;
+    display:flex;flex-direction:column;height:100dvh
   }
-  /* standby */
-  #standby{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
-    justify-content:center;gap:18px;padding:20px;z-index:5;background:var(--bg)}
-  #standby.hide{display:none}
-  #logo{width:min(220px,52vw);max-width:220px;height:auto;border-radius:24px;
-    box-shadow:0 12px 40px rgba(0,0,0,.08)}
-  #standby-svg svg{border-radius:24px;box-shadow:0 12px 40px rgba(0,0,0,.08)}
-  #standby-text{font-size:14px;font-weight:600;color:var(--label);letter-spacing:.04em}
-  /* header */
-  header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:#fff}
-  #mini-logo{width:26px;height:26px;border-radius:7px;object-fit:contain}
-  #title{font-size:15px;font-weight:650;letter-spacing:.01em;white-space:nowrap}
-  .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
-    background:var(--bg);border:1px solid var(--line);color:var(--label);font-size:11px;
-    font-weight:600;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap}
-  .pill b{width:7px;height:7px;border-radius:50%;background:var(--label)}
-  .pill.live{color:var(--green)}.pill.live b{background:var(--green)}
-  .pill.warn{color:var(--orange)}.pill.warn b{background:var(--orange)}
-  .pill.bad{color:var(--red)}.pill.bad b{background:var(--red)}
+  header{display:flex;align-items:center;gap:8px;padding:0 12px;height:44px;
+    border-bottom:1px solid var(--line);background:var(--bg);flex-shrink:0;z-index:1;overflow:hidden}
+  #mini-logo{width:28px;height:28px;border-radius:7px;object-fit:contain;flex-shrink:0}
+  #title{font-size:15px;font-weight:700;letter-spacing:.02em;white-space:nowrap;flex-shrink:0}
+  .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
+    background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--label);
+    font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;flex-shrink:0}
+  .pill b{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+  .pill.connected{color:var(--green);border-color:rgba(52,199,85,.5)}
+  .pill.disconnected{color:var(--orange);border-color:rgba(255,149,0,.5)}
+  .pill.fault{color:var(--red);border-color:rgba(255,59,48,.6)}
   .spacer{flex:1}
-  .hstat{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
-  .hstat b{font-size:13px;font-weight:650}
-  .hstat i{font-size:10px;color:var(--label);font-style:normal}
-  /* main */
-  main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;
-    padding:12px;min-height:0;overflow:hidden}
+  main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px;
+    padding:12px;min-height:0;flex:1;overflow:hidden}
   .col{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:12px}
-  .video-wrap{position:relative;background:#000;border-radius:22px;overflow:hidden;flex:1;min-height:0}
-  #video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-  #video-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-    color:rgba(255,255,255,.5);font-size:13px}
-  .vpill{position:absolute;top:10px;right:10px;display:flex;gap:6px}
-  .vpill span{background:rgba(0,0,0,.45);color:#fff;border:0;padding:3px 9px;border-radius:999px;
-    font-size:11px;font-weight:600}
-  #pip{position:absolute;right:10px;bottom:10px;width:min(28%,190px);aspect-ratio:16/9;
-    background:#000;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.2)}
-  #pip img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-  /* stepper */
-  .stepper{display:flex;align-items:flex-start;list-style:none;margin:0;padding:4px 0 0;gap:0}
-  .stepper li{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;position:relative;min-width:0}
-  .stepper li::before{content:"";position:absolute;top:9px;left:50%;width:100%;height:2px;background:var(--line)}
-  .stepper li:last-child::before{display:none}
-  .stepper li.done::before{background:var(--blue)}
-  .stepper .b{position:relative;z-index:1;width:20px;height:20px;border-radius:50%;background:#fff;
-    border:2px solid var(--line);color:var(--label);font-size:10px;font-weight:700;
-    display:flex;align-items:center;justify-content:center}
-  .stepper li.done .b{background:var(--blue);border-color:var(--blue);color:#fff}
-  .stepper li.active .b{background:var(--blue);border-color:var(--blue);color:#fff;
-    box-shadow:0 0 0 3px rgba(0,113,227,.15)}
-  .stepper .c{font-size:10px;color:var(--label);font-weight:600;white-space:nowrap;
-    overflow:hidden;text-overflow:ellipsis;max-width:100%}
-  .stepper li.active .c{color:var(--fg)}
-  /* tiles */
-  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-  .tile{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:8px 10px;min-width:0}
-  .tile .k{display:block;font-size:9.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--label);margin-bottom:3px}
-  .tile .v{font-size:17px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px;min-height:0}
+  .video-wrap{position:relative;background:#000;border-radius:18px;overflow:hidden;flex:1;min-height:0;border:1px solid var(--line)}
+  #video,#video2{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
+  .video-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:var(--label);font-size:12px;font-weight:700;letter-spacing:.08em;background:#000}
+  .vlabel{position:absolute;top:8px;left:8px;z-index:2;font-size:10px;font-weight:700;
+    color:rgba(255,255,255,.65);letter-spacing:.05em;white-space:nowrap}
+  .vpill{position:absolute;top:8px;right:8px;z-index:2;display:flex;gap:6px}
+  .vpill span{background:rgba(0,0,0,.55);color:#fff;border:0;padding:2px 8px;border-radius:999px;
+    font-size:10px;font-weight:600}
+  .graphs{display:flex;gap:10px;align-items:center;justify-content:space-around}
+  .graphs svg{display:block}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .tile{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:7px 9px;min-width:0}
+  .tile .k{display:block;font-size:9px;letter-spacing:.05em;text-transform:uppercase;color:var(--label);margin-bottom:2px}
+  .tile .v{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tile .v.dim{color:var(--label);font-weight:500}
-  /* track */
-  canvas#track{width:100%;height:min(34vh,240px);border-radius:14px;background:var(--bg);display:block}
-  #coords{font-size:10.5px;color:var(--label);text-align:center;margin-top:4px;letter-spacing:.02em;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar{height:5px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:5px;overflow:hidden}
+  .bar>div{height:100%;width:0;background:#34C759;transition:width .15s linear}
+  canvas#track{width:100%;height:min(24vh,200px);border-radius:12px;background:rgba(255,255,255,.02);display:block;margin-top:10px}
+  #coords{font-size:10px;color:var(--label);text-align:center;margin-top:4px;letter-spacing:.02em}
   @media (max-width:760px){
     main{grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}
-    .video-wrap{flex:1.4}
-    canvas#track{height:150px}
+    canvas#track{height:130px}
   }
 </style>
 </head>
 <body>
 
-<section id="standby">
-  <img id="logo" src="./profile.webp" alt="ATERKIA ASV">
-  <div id="standby-svg" hidden></div>
-  <p id="standby-text">ATERKIA ASV</p>
-</section>
+<header>
+  <img id="mini-logo" src="./profile.webp" alt="ATERKIA ASV">
+  <span id="title">ATERKIA ASV</span>
+  <span class="pill disconnected" id="pill-conn"><b></b>DISCONNECTED</span>
+  <span class="pill" id="pill-arm"><b></b>DISARMED</span>
+  <span class="pill fault" id="pill-fault" hidden><b></b>FAULT</span>
+  <span class="pill" id="pill-mode"><b></b>MODE</span>
+  <span class="spacer"></span>
+  <span class="pill" id="pill-batt"><b id="batt-v">—</b>V · <b id="batt-pct">—</b>%</span>
+  <span class="pill" id="pill-hb">HB — ms</span>
+</header>
 
-<div id="dash" hidden>
-  <header>
-    <img id="mini-logo" src="./profile.webp" alt="">
-    <span id="title">ATERKIA ASV</span>
-    <span class="pill live" id="pill-live"><b></b>LIVE</span>
-    <span class="pill" id="pill-mode">—</span>
-    <span class="spacer"></span>
-    <span class="hstat"><b id="batt">—</b><i id="volt">—</i></span>
-    <span class="hstat"><b id="sig">—</b><i>sinyal</i></span>
-  </header>
-  <main>
-    <section class="col">
-      <div class="video-wrap">
-        <img id="video" alt="kamera utama">
-        <div id="video-empty">Menunggu frame…</div>
-        <div class="vpill"><span id="fps">— FPS</span><span id="nav-status">—</span></div>
-        <div id="pip" hidden><img id="pip-img" alt="kamera samping"></div>
-      </div>
-      <ol class="stepper" id="stepper">
-        <li data-s="start"><span class="b">1</span><span class="c">Start</span></li>
-        <li data-s="gate"><span class="b">2</span><span class="c">Gate</span></li>
-        <li data-s="green"><span class="b">3</span><span class="c">Green Box</span></li>
-        <li data-s="blue"><span class="b">4</span><span class="c">Blue Box</span></li>
-        <li data-s="dock"><span class="b">5</span><span class="c">Docking</span></li>
-        <li data-s="done"><span class="b">6</span><span class="c">Finish</span></li>
-      </ol>
-    </section>
-    <section class="col">
+<main>
+  <section class="col">
+    <div class="video-wrap">
+      <span class="vlabel">CAM 1</span>
+      <img id="video" alt="kamera utama">
+      <div class="video-empty">NO FEED</div>
+      <div class="vpill"><span id="fps1">— FPS</span><span id="nav-status1">—</span></div>
+    </div>
+    <div class="video-wrap">
+      <span class="vlabel">CAM 2 · SIDE</span>
+      <img id="video2" alt="kamera samping">
+      <div class="video-empty">NO FEED</div>
+      <div class="vpill"><span id="fps2">— FPS</span><span id="nav-status2">—</span></div>
+    </div>
+  </section>
+  <section class="col">
+    <div class="card graphs">
+      <svg viewBox="0 0 120 120" width="112" height="112" aria-label="kompas">
+        <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"/>
+        <g id="compass-needle">
+          <path d="M60 18 L66 60 L60 68 L54 60 Z" fill="#34C759"/>
+          <path d="M60 102 L54 60 L60 52 L66 60 Z" fill="#FF3B30"/>
+        </g>
+        <text x="60" y="14" text-anchor="middle" fill="rgba(255,255,255,.5)" font-size="9">N</text>
+        <text x="60" y="116" text-anchor="middle" fill="rgba(255,255,255,.5)" font-size="9">S</text>
+        <text x="4" y="63" fill="rgba(255,255,255,.5)" font-size="9">W</text>
+        <text x="108" y="63" fill="rgba(255,255,255,.5)" font-size="9">E</text>
+      </svg>
+      <svg viewBox="0 0 200 120" width="190" height="112" aria-label="artificial horizon">
+        <defs><clipPath id="hc"><rect x="0" y="0" width="200" height="120" rx="12"/></clipPath></defs>
+        <g clip-path="url(#hc)">
+          <rect x="0" y="0" width="200" height="120" fill="rgba(255,255,255,.03)"/>
+          <g id="horizon-plane">
+            <rect x="-100" y="58" width="400" height="140" fill="rgba(52,199,85,.10)"/>
+            <line x1="-100" y1="58" x2="300" y2="58" stroke="rgba(255,255,255,.45)" stroke-width="2"/>
+          </g>
+          <line x1="64" y1="60" x2="136" y2="60" stroke="#FF9500" stroke-width="2"/>
+          <circle cx="100" cy="60" r="3" fill="#FF9500"/>
+        </g>
+      </svg>
+    </div>
+    <div class="card">
       <div class="tiles">
         <div class="tile"><span class="k">Heading</span><span class="v" id="t-yaw">—</span></div>
         <div class="tile"><span class="k">Speed</span><span class="v" id="t-speed">—</span></div>
@@ -129,22 +121,29 @@
         <div class="tile"><span class="k">Gate dist</span><span class="v" id="t-gdist">—</span></div>
         <div class="tile"><span class="k">Box/Dock</span><span class="v" id="t-bdist">—</span></div>
         <div class="tile"><span class="k">GPS</span><span class="v" id="t-gps">—</span></div>
+        <div class="tile"><span class="k">Geofence</span><span class="v" id="t-gf">—</span></div>
+        <div class="tile"><span class="k">Tracks</span><span class="v" id="t-tracks">0</span></div>
+        <div class="tile"><span class="k">Gate N</span><span class="v" id="t-gate-n">0</span></div>
+        <div class="tile" style="grid-column:1 / -1"><span class="k">Thrust</span><span class="v" id="t-thrust">—</span><div class="bar"><div id="bar-thrust"></div></div></div>
       </div>
       <canvas id="track"></canvas>
       <div id="coords">—</div>
-    </section>
-  </main>
-</div>
+    </div>
+  </section>
+</main>
 
 <script>
 "use strict";
-// Ganti <USERNAME> dan <GIST_ID> dengan punya kamu. Gist berisi {"ws":"wss://xxx.trycloudflare.com"}
-const GIST_RAW_URL = "https://gist.githubusercontent.com/Farrewl/e28ad3d0a25f4d6ba0af62f1a364bd8a/raw/eecbe84c3dd607b9688605df940200894dfda152/ws.json";
-const WS_PORT = 8765;
-const POLL_MS = 3000;
-const WATCHDOG_MS = 10000;
-
 /* ===================== PURE JS START ===================== */
+function normalizeWsUrl(input) {
+  if (typeof input !== "string" || !input) return null;
+  try {
+    const u = new URL(input);
+    if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
+    if (!u.hostname) return null;
+    return u.protocol + "//" + u.hostname + (u.port ? ":" + u.port : "") + u.pathname + u.search;
+  } catch (e) { return null; }
+}
 function isLocalHost(host) {
   if (!host) return false;
   if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return true;
@@ -153,298 +152,284 @@ function isLocalHost(host) {
   if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(host)) return true;
   return false;
 }
-function validTunnelHost(h) {
-  if (typeof h !== "string" || !h) return false;
-  const s = ".trycloudflare.com";
-  if (!h.endsWith(s)) return false;
-  const sub = h.slice(0, h.length - s.length);
-  return sub.length > 0 && !sub.includes(".");
-}
-function tunnelWss(input) {
-  if (typeof input !== "string") return null;
-  try {
-    const u = new URL(input);
-    if (u.protocol !== "wss:") return null;
-    if (!validTunnelHost(u.hostname)) return null;
-    return u.href;
-  } catch (e) { return null; }
-}
-function stepForState(name) {
-  if (!name) return "start";
-  if (name === "MISSION_COMPLETE") return "done";
-  if (name === "VISION_NAV") return "gate";
-  if (name === "RETREAT" || name.startsWith("APPROACH_BLUE_BOX")) return "blue";
-  if (name.startsWith("APPROACH_RED_BOX") || name === "RED_BOX_DOCKED") return "dock";
-  if (name.startsWith("APPROACH_BOX")) return "green";
-  return "start";
+function isBlockedMixedContent(url) {
+  const u = normalizeWsUrl(url);
+  if (!u) return true;
+  return location.protocol === "https:" && u.indexOf("ws:") === 0;
 }
 /* ===================== PURE JS END ===================== */
 
 const $ = (id) => document.getElementById(id);
-const STEP_ORDER = ["start", "gate", "green", "blue", "dock", "done"];
-const LOCAL = isLocalHost(location.hostname);
-const PUBLIC_UNCONFIGURED = GIST_RAW_URL.includes("<") || GIST_RAW_URL.includes(">");
+const WS_HOST = location.hostname || "localhost";
+const WS_PORTS = [8765, 8766];
 
 let ws = null;
-let connecting = false;
-let pollTimer = null;
-let lastValidAt = 0;
-let lastFrameAt = 0;
-let hasFrame = false;
-let fpsEma = 0;
-let fpsLast = 0;
-let pendingFrame = null;   // drop-oldest: frame terbaru menang
-let pendingPip = null;
+let wsPortIdx = 0;
+let wsFails = 0;
+let lastMsgAt = 0;
+let retryTimer = null;
+let lastFrameAt = { 1: 0, 2: 0 };
+let fpsEma = { 1: 0, 2: 0 };
+let fpsLast = { 1: 0, 2: 0 };
 let track = [];
+let trackOrigin = null;
+let lastTrackPush = 0;
 let trackDirty = false;
-let lastYaw = null, lastTrackPush = 0;
-let warned = false;
+let trackTimer = null;
 
-function setStandby(msg) {
-  $("dash").hidden = true;
-  $("standby").hidden = false;
-  $("standby").classList.remove("hide");
-  $("standby-text").textContent = msg;
-}
-function setLive() {
-  $("standby").classList.add("hide");
-  $("dash").hidden = false;
-}
-
-/* ---- socket ---- */
-function closeWs() {
-  if (ws) { try { ws.onclose = ws.onerror = null; ws.close(); } catch (e) {} ws = null; }
-}
-function connect(url) {
-  closeWs();
-  connecting = true;
-  let s;
-  try { s = new WebSocket(url); } catch (e) { connecting = false; schedulePoll(); return; }
-  ws = s;
-  s.onopen = () => { if (ws !== s) return; connecting = false; lastValidAt = Date.now(); setLive(); };
-  s.onmessage = (ev) => { if (ws !== s) return; if (handle(ev.data)) lastValidAt = Date.now(); };
-  s.onclose = () => { if (ws !== s) return; ws = null; connecting = false; setStandby("Menghubungkan…"); schedulePoll(); };
-  s.onerror = () => {};
-}
-function schedulePoll() {
-  if (LOCAL) {  // jeda 1,5 s supaya tidak spin saat server mati
-    clearTimeout(pollTimer);
-    pollTimer = setTimeout(() => connect("ws://" + location.hostname + ":" + WS_PORT + "/"), 1500);
-    return;
-  }
-  if (PUBLIC_UNCONFIGURED) {
-    if (!warned) { warned = true; console.warn("GIST_RAW_URL belum diisi (masih <USERNAME>/<GIST_ID>)"); }
-    setStandby("ATERKIA ASV");
-    return;
-  }
-  clearTimeout(pollTimer);
-  pollTimer = setTimeout(pollGist, POLL_MS);
-}
-function pollGist() {
-  if (ws || connecting || document.hidden) { schedulePoll(); return; }
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 4000);
-  fetch(GIST_RAW_URL + "?t=" + Date.now(), { cache: "no-store", signal: ac.signal })
-    .then((r) => r.json())
-    .then((j) => {
-      const u = tunnelWss(j && j.ws);
-      if (u) { connect(u); } else { schedulePoll(); }
-    })
-    .catch(() => schedulePoll())
-    .finally(() => clearTimeout(t));
-}
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !ws && !connecting) schedulePoll();
-});
-
-/* ---- payload ---- */
-function handle(data) {
-  if (typeof data !== "string") return false;
-  let m; try { m = JSON.parse(data); } catch (e) { return false; }
-  if (!m || typeof m !== "object") return false;
-  if (m.type === "telemetry") { tel(m.data || {}); return true; }
-  if (m.type === "vision_update") { vis(m); return true; }
-  if (m.type === "mission_update") { step(stepForState(String(m.state_name || ""))); return true; }
-  return false;
-}
-function okB64(b) { return typeof b === "string" && b.length > 0 && b.length < 1500000 && /^[A-Za-z0-9+/=\s]+$/.test(b); }
 function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+function okB64(b) {
+  return typeof b === "string" && b.length > 0 && b.length < 1500000 && /^[A-Za-z0-9+/=\s]+$/.test(b);
+}
 function put(id, v, unit) {
   const el = $(id); const n = num(v);
   el.textContent = n == null ? "—" : n.toFixed(1) + (unit || "");
   el.classList.toggle("dim", n == null);
 }
 
-function vis(m) {
-  if (okB64(m.frame_base64)) {
-    const now = Date.now();
-    if (lastFrameAt > 0) {
-      const inst = 1000 / Math.max(1, now - lastFrameAt);
-      fpsEma = fpsEma > 0 ? fpsEma * 0.8 + inst * 0.2 : inst;
-      if (now - fpsLast > 250) { $("fps").textContent = Math.min(30, Math.round(fpsEma)) + " FPS"; fpsLast = now; }
-    }
-    lastFrameAt = now;
-    pendingFrame = m.frame_base64;  // timpa: frame lama dibuang
-  }
-  pendingPip = okB64(m.secondary_base64) ? m.secondary_base64 : null;
-  const info = m.info || {};
-  const ns = typeof info.nav_status === "string" ? info.nav_status : "—";
-  $("nav-status").textContent = ns;
-  const bad = ns === "CAM_FAULT" || ns === "TIMEOUT";
-  $("nav-status").style.color = bad ? "#FF3B30" : "#FFFFFF";
-  if (typeof info.state === "string") step(stepForState(info.state));
-  put("t-gerr", info.gate_error, "px");
-  put("t-gdist", info.gate_dist, "m");
-  put("t-bdist", info.box_dist != null ? info.box_dist : info.dock_dist, "m");
-  $("t-gerr").classList.toggle("dim", num(info.gate_error) == null);
-  $("t-gdist").classList.toggle("dim", num(info.gate_dist) == null);
-  $("t-bdist").classList.toggle("dim", num(info.box_dist) == null && num(info.dock_dist) == null);
+/* ---- socket: lokal langsung, auto-reconnect, watchdog 10 s ---- */
+function setConnBadge(open) {
+  const el = $("pill-conn");
+  el.textContent = open ? "CONNECTED" : "DISCONNECTED";
+  el.className = "pill " + (open ? "connected" : "disconnected");
 }
+function wsUrl() { return "ws://" + WS_HOST + ":" + WS_PORTS[wsPortIdx] + "/"; }
+function closeWs() {
+  if (ws) {
+    const s = ws; ws = null;
+    try { s.onclose = s.onerror = s.onmessage = s.onopen = null; s.close(); } catch (e) {}
+  }
+}
+function scheduleRetry() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    wsFails++;
+    if (wsFails >= 3) { wsPortIdx = wsPortIdx === 0 ? 1 : 0; wsFails = 0; }
+    connect();
+  }, 2000);
+}
+function connect() {
+  closeWs();
+  setConnBadge(false);
+  let s;
+  try { s = new WebSocket(wsUrl()); } catch (e) { scheduleRetry(); return; }
+  ws = s;
+  s.onopen = () => {
+    if (ws !== s) return;
+    lastMsgAt = Date.now(); wsFails = 0; setConnBadge(true);
+  };
+  s.onmessage = (ev) => {
+    if (ws !== s) return;
+    lastMsgAt = Date.now();
+    handle(ev.data);
+  };
+  s.onclose = () => {
+    if (ws !== s) return;
+    ws = null; setConnBadge(false); scheduleRetry();
+  };
+  s.onerror = () => { if (ws !== s) return; try { s.close(); } catch (e) {} };
+}
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastMsgAt > 10000) {
+    closeWs(); setConnBadge(false); scheduleRetry();
+  }
+}, 1000);
 
+/* ---- payload ---- */
 function tel(d) {
-  if (typeof d.state === "string") step(stepForState(d.state));
   put("t-yaw", d.yaw, "°");
-  put("t-speed", d.groundspeed, "");
+  put("t-speed", d.groundspeed, " m/s");
   const fix = num(d.gps_fix), sat = num(d.gps_sats);
-  $("t-gps").textContent = (fix == null ? "—" : Math.round(fix)) + " · " + (sat == null ? "—" : Math.round(sat)) + " sat";
+  $("t-gps").textContent = (fix == null ? "—" : Math.round(fix)) + " · " +
+    (sat == null ? "—" : Math.round(sat)) + " sat";
   $("t-gps").classList.toggle("dim", fix == null && sat == null);
 
-  const pct = num(d.battery_pct), volt = num(d.voltage);
-  $("batt").textContent = pct == null ? "—" : Math.round(pct) + "%";
-  $("volt").textContent = volt == null ? "—" : volt.toFixed(1) + "V";
-
-  const fsm = typeof d.fsm_state === "string" ? d.fsm_state : "";
-  const armed = d.armed === true ? "ARMED" : "DISARMED";
-  const mode = [fsm, armed].filter(Boolean).join(" · ") || "—";
-  const el = $("pill-mode");
-  el.textContent = mode;
-  el.className = "pill" + (fsm === "FAULT" ? " bad" : (fsm === "DISARMED" || fsm === "READY" ? " warn" : ""));
+  const volt = num(d.voltage), pct = num(d.battery_pct);
+  $("batt-v").textContent = volt == null ? "—" : volt.toFixed(1);
+  $("batt-pct").textContent = pct == null ? "—" : Math.round(pct);
+  $("batt-v").classList.toggle("dim", volt == null);
+  $("batt-pct").classList.toggle("dim", pct == null);
 
   const sig = num(d.signal_ms);
-  $("sig").textContent = sig == null ? "—" : (sig / 1000).toFixed(1) + "s";
+  $("pill-hb").textContent = sig == null ? "HB — ms" : "HB " + Math.round(sig) + " ms";
 
-  lastYaw = num(d.yaw);
+  const armed = d.armed === true;
+  const armEl = $("pill-arm");
+  armEl.textContent = armed ? "ARMED" : "DISARMED";
+  armEl.className = "pill" + (armed ? " connected" : "");
+
+  const fsm = typeof d.fsm_state === "string" ? d.fsm_state : "";
+  $("pill-fault").hidden = fsm !== "FAULT";
+
+  const modeEl = $("pill-mode");
+  modeEl.textContent = (typeof d.mode === "string" && d.mode) ? d.mode : "—";
+  modeEl.className = "pill" + (fsm === "FAULT" ? " fault" : "");
+
+  put("t-gerr", d.gate_error, " px");
+  put("t-gdist", d.gate_dist, " m");
+  put("t-bdist", d.box_dist != null ? d.box_dist : d.dock_dist, " m");
+  const gf = typeof d.geofence_status === "string" ? d.geofence_status : "—";
+  $("t-gf").textContent = gf;
+  $("t-gf").classList.toggle("dim", gf === "—");
+  const nt = num(d.n_tracks);
+  $("t-tracks").textContent = nt == null ? "—" : String(Math.round(nt));
+  const gn = num(d.gates_passed);
+  $("t-gate-n").textContent = gn == null ? "—" : String(Math.round(gn));
+
+  const yaw = num(d.yaw);
+  if (yaw != null) {
+    const needle = $("compass-needle");
+    if (needle) needle.setAttribute("transform", "rotate(" + yaw + " 60 60)");
+  }
+  const roll = num(d.roll), pitch = num(d.pitch);
+  const hp = $("horizon-plane");
+  if (hp) {
+    const r = roll == null ? 0 : roll;
+    const p = pitch == null ? 0 : pitch * 2;
+    hp.setAttribute("transform", "rotate(" + r + " 100 60) translate(0 " + p + ")");
+  }
+
   const la = num(d.lat), lo = num(d.lon);
   if (la != null && lo != null) {
-    if (la !== 0 || lo !== 0) {
-      const now = Date.now();
-      if (now - lastTrackPush >= 200) {  // ≤ 5 Hz
-        lastTrackPush = now;
-        track.push({ lat: la, lon: lo });
-        if (track.length > 400) track.shift();
-        trackDirty = true;
-      }
-    }
     $("coords").textContent = la.toFixed(6) + ", " + lo.toFixed(6);
+    pushTrack(la, lo);
   }
 }
 
-function step(s) {
-  const idx = STEP_ORDER.indexOf(s);
-  const items = $("stepper").children;
-  for (let i = 0; i < items.length; i++) {
-    items[i].classList.toggle("done", i < idx);
-    items[i].classList.toggle("active", i === idx);
+function pushTrack(lat, lon) {
+  const now = Date.now();
+  if (now - lastTrackPush < 200) return;  // <= 5 Hz
+  lastTrackPush = now;
+  if (!trackOrigin) trackOrigin = { lat, lon };
+  track.push({ lat, lon });
+  if (track.length > 400) track.shift();
+  trackDirty = true;
+}
+
+function vis(m) {
+  const frames = [m.frame_base64, m.secondary_base64];
+  for (let i = 0; i < 2; i++) {
+    const id = i + 1;
+    const el = $(id === 1 ? "video" : "video2");
+    const empty = el.nextElementSibling;
+    const fpsEl = $(id === 1 ? "fps1" : "fps2");
+    if (okB64(frames[i])) {
+      el.setAttribute("src", "data:image/jpeg;base64," + frames[i]);
+      const now = Date.now();
+      if (lastFrameAt[id] > 0) {
+        const inst = 1000 / Math.max(1, now - lastFrameAt[id]);
+        fpsEma[id] = fpsEma[id] > 0 ? fpsEma[id] * 0.8 + inst * 0.2 : inst;
+        if (now - fpsLast[id] > 250) {
+          fpsEl.textContent = Math.min(30, Math.round(fpsEma[id])) + " FPS";
+          fpsLast[id] = now;
+        }
+      }
+      lastFrameAt[id] = now;
+    }
+    // img hanya tampil setelah onload; selain itu NO FEED
+    el.onload = () => { el.style.display = "block"; if (empty) empty.style.display = "none"; };
+    el.onerror = () => { el.style.display = "none"; if (empty) empty.style.display = "flex"; };
+  }
+  const info = m.info || {};
+  const ns = typeof info.nav_status === "string" ? info.nav_status : "—";
+  $("nav-status1").textContent = ns;
+  $("nav-status2").textContent = ns;
+  const bad = ns === "CAM_FAULT" || ns === "TIMEOUT";
+  $("nav-status1").style.color = bad ? "#FF3B30" : "#FFFFFF";
+  $("nav-status2").style.color = bad ? "#FF3B30" : "#FFFFFF";
+  if (num(info.gate_error) != null) put("t-gerr", info.gate_error, " px");
+  if (num(info.gate_dist) != null) put("t-gdist", info.gate_dist, " m");
+  if (num(info.box_dist) != null || num(info.dock_dist) != null) put("t-bdist", info.box_dist != null ? info.box_dist : info.dock_dist, " m");
+  if (num(info.gates_passed) != null) $("t-gate-n").textContent = String(Math.round(info.gates_passed));
+  if (num(info.thrust) != null) {
+    const t = info.thrust;
+    put("t-thrust", t, "");
+    const bar = $("bar-thrust");
+    if (bar) {
+      const pct = Math.max(0, Math.min(100, Math.round(Math.abs(t) * 100)));
+      bar.style.width = pct + "%";
+      bar.style.background = t < 0 ? "#FF9500" : "#34C759";
+    }
+  }
+  if (num(info.yaw_deg) != null) {
+    const needle = $("compass-needle");
+    if (needle) needle.setAttribute("transform", "rotate(" + info.yaw_deg + " 60 60)");
   }
 }
 
-/* ---- render loop (1 rAF, drop-oldest frame) ---- */
+function handle(data) {
+  if (typeof data !== "string") return false;
+  let m; try { m = JSON.parse(data); } catch (e) { return false; }
+  if (!m || typeof m !== "object") return false;
+  if (m.type === "telemetry") { tel(m.data || {}); return true; }
+  if (m.type === "vision_update") { vis(m); return true; }
+  return true;
+}
+
+/* ---- radar: grid + sumbu selalu tergambar ---- */
 function drawTrack() {
   const c = $("track");
   if (!c.clientWidth) return;
   const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
-  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
   const x = c.getContext("2d");
   x.setTransform(dpr, 0, 0, dpr, 0, 0);
   x.clearRect(0, 0, w, h);
-  if (track.length === 0) {
-    x.fillStyle = "#86868B"; x.font = "12px -apple-system,sans-serif"; x.textAlign = "center";
-    x.fillText("Belum ada posisi", w / 2, h / 2);
+  const cx = w / 2, cy = h / 2, rOut = Math.min(w, h) / 2 - 14;
+  x.strokeStyle = "rgba(255,255,255,.06)"; x.lineWidth = 1;
+  for (let r = 0.25; r <= 1.0001; r += 0.25) {
+    x.beginPath(); x.arc(cx, cy, rOut * r, 0, 6.283185); x.stroke();
+  }
+  x.strokeStyle = "rgba(255,255,255,.14)";
+  x.beginPath();
+  x.moveTo(cx, cy - rOut); x.lineTo(cx, cy + rOut);
+  x.moveTo(cx - rOut, cy); x.lineTo(cx + rOut, cy);
+  x.stroke();
+  x.fillStyle = "rgba(255,255,255,.5)"; x.font = "10px sans-serif"; x.textAlign = "center";
+  x.fillText("N", cx, cy - rOut - 3);
+  x.fillText("S", cx, cy + rOut + 12);
+  x.textAlign = "left"; x.fillText("E", cx + rOut + 3, cy + 4);
+  x.textAlign = "right"; x.fillText("W", cx - rOut - 3, cy + 4);
+
+  if (!trackOrigin || track.length === 0) {
+    x.fillStyle = "rgba(255,255,255,.35)";
+    x.beginPath(); x.arc(cx, cy, 4, 0, 6.283185); x.fill();
     return;
   }
-  const lat0 = track[0].lat, lon0 = track[0].lon;
-  const cos = Math.cos(lat0 * Math.PI / 180);
-  const pts = track.map((p) => ({ x: (p.lon - lon0) * 111320 * cos, y: (p.lat - lat0) * 110540 }));
-  let mx = 10; for (const p of pts) mx = Math.max(mx, Math.abs(p.x), Math.abs(p.y));
-  const pad = 16, sc = (Math.min(w, h) / 2 - pad) / mx, cx = w / 2, cy = h / 2;
-  const X = (v) => cx + v * sc, Y = (v) => cy - v * sc;
-  x.strokeStyle = "rgba(0,0,0,.08)"; x.lineWidth = 1;
-  for (let r = 0.25; r <= 1; r += 0.25) {
-    x.beginPath(); x.arc(cx, cy, (Math.min(w, h) / 2 - pad) * r, 0, 6.283); x.stroke();
-  }
-  x.strokeStyle = "#0071E3"; x.lineWidth = 2; x.lineJoin = "round"; x.beginPath();
-  pts.forEach((p, i) => i === 0 ? x.moveTo(X(p.x), Y(p.y)) : x.lineTo(X(p.x), Y(p.y)));
+  const cos = Math.cos(trackOrigin.lat * Math.PI / 180);
+  const pts = track.map((p) => ({
+    x: (p.lon - trackOrigin.lon) * 111320 * cos,
+    y: (p.lat - trackOrigin.lat) * 110540,
+  }));
+  let m = 1;
+  for (const p of pts) m = Math.max(m, Math.abs(p.x), Math.abs(p.y));
+  const sc = (rOut - 8) / m;
+  x.strokeStyle = "rgba(52,199,85,.65)"; x.lineWidth = 2; x.lineJoin = "round";
+  x.beginPath();
+  pts.forEach((p, i) => {
+    const px = cx + p.x * sc, py = cy - p.y * sc;
+    i === 0 ? x.moveTo(px, py) : x.lineTo(px, py);
+  });
   x.stroke();
   const l = pts[pts.length - 1];
-  x.fillStyle = "#34C759"; x.beginPath(); x.arc(X(l.x), Y(l.y), 4, 0, 6.283); x.fill();
-  if (lastYaw != null) {
-    const a = lastYaw * Math.PI / 180;
-    x.strokeStyle = "#FF9500"; x.lineWidth = 2.5; x.beginPath();
-    x.moveTo(X(l.x), Y(l.y)); x.lineTo(X(l.x) + Math.sin(a) * 18, Y(l.y) - Math.cos(a) * 18); x.stroke();
-  }
+  x.fillStyle = "#34C759";
+  x.beginPath(); x.arc(cx + l.x * sc, cy - l.y * sc, 4, 0, 6.283185); x.fill();
 }
-function loop() {
-  if (!document.hidden && !$("dash").hidden) {
-    if (pendingFrame) {
-      const img = $("video");
-      img.setAttribute("src", "data:image/jpeg;base64," + pendingFrame);
-      pendingFrame = null;
-      if (!hasFrame) { hasFrame = true; $("video-empty").hidden = true; }
-    }
-    if (pendingPip !== undefined) {
-      const p = $("pip"), pi = $("pip-img");
-      if (pendingPip) { pi.setAttribute("src", "data:image/jpeg;base64," + pendingPip); p.hidden = false; }
-      else { p.hidden = true; }
-      pendingPip = undefined;
-    }
-    if (hasFrame && Date.now() - lastFrameAt > 2000) {
-      $("video-empty").hidden = false;
-    } else if (hasFrame) {
-      $("video-empty").hidden = true;
-    }
-    if (trackDirty) { trackDirty = false; drawTrack(); }
-  }
-  requestAnimationFrame(loop);
+function startRenderLoop() {
+  if (trackTimer) return;
+  trackTimer = setInterval(() => { if (trackDirty) { trackDirty = false; drawTrack(); } }, 200);
 }
-requestAnimationFrame(loop);
-
-/* ---- watchdog & resize ---- */
-setInterval(() => {
-  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastValidAt > WATCHDOG_MS) {
-    closeWs(); setStandby("Menghubungkan…"); schedulePoll();
-  }
-}, 1000);
-window.addEventListener("resize", () => { trackDirty = true; });
-
-/* ---- logo fallback: SVG dibuat via createElementNS ---- */
-function fallback(img) {
-  img.hidden = true;
-  const host = img.id === "logo" ? $("standby-svg") : null;
-  if (img.id === "mini-logo") { img.hidden = true; return; }
-  if (host && !host.firstChild) {
-    host.hidden = false;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 120 120"); svg.setAttribute("width", "180"); svg.setAttribute("height", "180");
-    const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    c.setAttribute("cx", "60"); c.setAttribute("cy", "60"); c.setAttribute("r", "56");
-    c.setAttribute("fill", "#0071E3"); c.setAttribute("opacity", ".12");
-    const t = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    t.setAttribute("x", "60"); t.setAttribute("y", "72"); t.setAttribute("text-anchor", "middle");
-    t.setAttribute("font-family", "-apple-system,sans-serif"); t.setAttribute("font-weight", "700");
-    t.setAttribute("font-size", "34"); t.setAttribute("fill", "#0071E3");
-    t.textContent = "A";
-    svg.appendChild(c); svg.appendChild(t); host.appendChild(svg);
-  }
-}
-$("logo").addEventListener("error", () => fallback($("logo")));
-$("mini-logo").addEventListener("error", () => fallback($("mini-logo")));
 
 /* ---- boot ---- */
-step("start");
-setStandby(PUBLIC_UNCONFIGURED && !LOCAL ? "ATERKIA ASV" : "Menghubungkan…");
-if (LOCAL) connect("ws://" + location.hostname + ":" + WS_PORT + "/");
-else schedulePoll();
+$("mini-logo").addEventListener("error", (ev) => { ev.currentTarget.style.display = "none"; });
+startRenderLoop();
+drawTrack();
+connect();
+window.addEventListener("resize", () => { trackDirty = true; drawTrack(); });
 </script>
 </body>
 </html>

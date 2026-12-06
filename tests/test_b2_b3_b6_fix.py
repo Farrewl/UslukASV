@@ -213,3 +213,78 @@ def test_b4_ready_succeeds_when_all_conditions_met():
     n._publish_telemetry = lambda: None
     n.config.READY_TIMEOUT_S = 5.0
     assert n._wait_ready() is True
+
+
+# ------------------------------------------------------------------ B5
+def test_b5_cmd_ttl_marks_stale_command():
+    n = _nav()
+    n.config.CMD_TTL_S = 0.2
+    n._last_cmd_t = time.monotonic()
+    assert n._command_is_fresh() is True
+    n._last_cmd_t = time.monotonic() - 1.0
+    assert n._command_is_fresh() is False
+
+
+# ------------------------------------------------------------------ B9
+def test_b9_battery_limit_is_per_cell():
+    c = cfg.Config()
+    assert c.BATT_CELLS == 4
+    assert c.BATT_MIN_CELL_V == 3.3
+    assert abs(c.BATTERY_MIN_V - 13.2) < 1e-9   # bukan 10.5 (2,6 V/sel)
+
+
+def test_b9_battery_hysteresis_recovery():
+    n = _nav()
+    n.config.BATT_CELLS = 4
+    n.config.BATT_MIN_CELL_V = 3.3
+    n.config.BATT_MIN_PCT = 0.0
+    n.config.BATTERY_HOLD_S = 0.0
+    n._batt_low_since = 0.0
+    n._batt_failsafe = False
+    n.current_battery_pct = None
+    n.current_voltage = 13.1          # di bawah 13,2
+    n._check_battery_failsafe()       # mulai hitung hold
+    n._check_battery_failsafe()       # hold 0 s terpenuhi -> failsafe
+    assert n._batt_failsafe is True
+    n.current_voltage = 13.3          # di atas ambang pulih 13,5? -> masih low
+    n._check_battery_failsafe()
+    assert n._batt_failsafe is True
+    n.current_voltage = 13.6          # > min + hyst
+    n._check_battery_failsafe()
+    assert n._batt_failsafe is False
+
+
+# ------------------------------------------------------------------ B4 reconnect
+def test_b4_reconnect_never_auto_arms(monkeypatch):
+    n = _nav()
+    n.running = True
+    n.state = "RUNNING"
+    n._reconnecting = True
+    n.last_hb_rx = 0.0
+    n.mav_link = "-"
+    n.forwarder = None
+    n._mav_write_lock = __import__("threading").Lock()
+    n.config.SERIAL_PORT = "auto"
+    n.config.BAUD_RATE = None
+    n.config.GCS_FORWARD = False
+    armed = {"n": 0}
+    n._prepare_for_offboard = lambda: armed.__setitem__("n", armed["n"] + 1)
+    n._start_mav_forwarder = lambda: None
+    n._mav_write = lambda label, fn: None
+    n.start_requested = __import__("threading").Event()
+    n.start_requested.set()
+
+    class _M:
+        pass
+
+    monkeypatch.setattr(mavlink, "connect", lambda *a, **k: (_M(), "/dev/ttyACM0"))
+    from modules import navigator_backend as nb
+    monkeypatch.setattr(nb.mav_mod, "connect", lambda *a, **k: (_M(), "/dev/ttyACM0"))
+    monkeypatch.setattr(nb.mav_mod, "request_streams", lambda m: None)
+
+    n._reconnect_worker()
+    assert armed["n"] == 0, "reconnect tidak boleh auto-arm"
+    assert n.state == "READY"
+    assert n.start_requested.is_set() is False
+    assert abs(n.last_hb_rx - time.monotonic()) < 5.0, \
+        "last_hb_rx harus jam monotonic, bukan epoch"

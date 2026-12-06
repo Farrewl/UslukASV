@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
-# Satu kali setup: dependency Python + build core Rust.
-set -e
+# Setup Linux/NUC: dependency Python + build core Rust. Jalankan sekali.
+set -euo pipefail
 cd "$(dirname "$0")"
 
-if ! command -v cargo >/dev/null 2>&1; then
-  echo "ERROR: cargo (Rust) belum terpasang. Install: https://rustup.rs"
+PY=python3
+command -v "$PY" >/dev/null 2>&1 || {
+  echo "ERROR: python3 tidak ditemukan di PATH. Install Python 3.10+ dulu." >&2
   exit 1
-fi
+}
+"$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' || {
+  echo "ERROR: Python 3.10+ diperlukan. Versi sekarang: $("$PY" -V 2>&1)" >&2
+  exit 1
+}
+command -v cargo >/dev/null 2>&1 || {
+  echo "ERROR: cargo (Rust) belum terpasang. Install: https://rustup.rs" >&2
+  exit 1
+}
 
-python3 -m venv .venv
+if [ ! -d .venv ]; then
+  echo "Membuat .venv..."
+  "$PY" -m venv .venv
+fi
+# shellcheck disable=SC1091
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
-echo "Build core Rust..."
+echo "Build core Rust (release)..."
 cargo build --release --manifest-path rust/Cargo.toml
 cp rust/target/release/libaterkia_rust.so rust/
 
-# Cek grup user untuk akses serial (dialout) & kamera (video)
 for grp in dialout video; do
   if id -nG "$USER" 2>/dev/null | grep -qw "$grp"; then
     echo "Grup OK: $grp"
@@ -26,13 +38,7 @@ for grp in dialout video; do
   fi
 done
 
-# Pastikan aset offline Leaflet tersedia (dashboard tanpa internet)
-for f in web/vendor/leaflet.js web/vendor/leaflet.css; do
-  if [ -f "$f" ]; then
-    echo "Aset offline OK: $f"
-  else
-    echo "PERINGATAN: $f tidak ditemukan; dashboard akan memakai canvas fallback."
-  fi
-done
+echo "Verifikasi ABI Rust..."
+python cek.py rust
 
 echo "SETUP SELESAI. Jalankan: ./run.sh"

@@ -2,7 +2,6 @@ import os, json
 cur_dir = os.path.dirname(os.path.abspath(__file__))
 root_dir = os.path.dirname(cur_dir)
 TUNING_FILE = cur_dir + "/tuning_params.json"
-PLAN_FILE = cur_dir + "/plan.csv"
 MODELS_DIR = root_dir + "/models/"
 CAPTURES_DIR = root_dir + "/captures/"
 
@@ -19,12 +18,10 @@ class Config:
         
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
         self.CAMERA_INDEX = int(os.environ.get('ASV_CAMERA', '0'))
-        self.WAYPOINT_PHOTO_DIR = CAPTURES_DIR
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
         self.CAMERA_MIRROR = saved_params.get('CAMERA_MIRROR', True)  # kamera TIDAK di-mirror (flip horizontal)
-        self.AUTONOMOUS_NAV = True  # True = navigasi otonom berbasis visual (tidak tergantung GPS/waypoint)
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
         self.GEOFENCE_POLYGON_ENU = saved_params.get('GEOFENCE_POLYGON_ENU', [])  # list [x, y] ENU meter relative to first fix
         self.ASV_ALLOW_NO_GEOFENCE = os.environ.get('ASV_ALLOW_NO_GEOFENCE', '0').lower() in ('1', 'true', 'yes')
@@ -41,17 +38,11 @@ class Config:
 
         self.BOX_MODEL_PATH = MODELS_DIR + 'box_hijau.onnx' 
         self.GREEN_BOX_CLASS_ID = 0
-        self.PHOTO_BOX_LEGS = [6]
         self.BLUE_BOX_MODEL_PATH = MODELS_DIR + 'blue_box.onnx'
         self.BLUE_BOX_CLASS_ID = 0
-        self.BLUE_BOX_PHOTO_LEGS = [8]
-        self.WAYPOINT_PHOTO_CAMERA_INDEX = 1
         self.RED_DOCK_MODEL_PATH = MODELS_DIR + 'red_box.onnx'
         self.RED_BOX_CLASS_ID = 0
-        self.RED_BOX_NAV_AFTER_WP = 8
 
-        self.ENABLE_SESSION_RECORDING = False
-        self.SESSION_VIDEO_DIR = CAPTURES_DIR
         self.TELEMETRY_CHANNEL = "asv_telemetry"
         self.VISION_CHANNEL = "asv_vision"
         self.MISSION_CHANNEL = "asv_mission"
@@ -63,29 +54,29 @@ class Config:
         self.THRUST_VALUE = saved_params.get('THRUST_VALUE', 0.9)
         self.TRANSITION_DURATION_S = saved_params.get('TRANSITION_DURATION_S', 0.5)
         self.GEOFENCE_WIDTH_METERS = saved_params.get('GEOFENCE_WIDTH_METERS', 1.0)
-        self.BATTERY_MIN_V = saved_params.get('BATTERY_MIN_V', 10.5)
-        self.BATTERY_MIN_PCT = saved_params.get('BATTERY_MIN_PCT', 20.0)
-        self.BATTERY_HOLD_S = saved_params.get('BATTERY_HOLD_S', 3.0)
+        self.BATT_CELLS = int(saved_params.get('BATT_CELLS', 4))
+        self.BATT_MIN_CELL_V = float(saved_params.get('BATT_MIN_CELL_V', 3.3))
+        self.BATTERY_MIN_V = self.BATT_CELLS * self.BATT_MIN_CELL_V
+        self.BATT_HYST_V = float(saved_params.get('BATT_HYST_V', 0.3))
+        self.BATTERY_MIN_PCT = float(saved_params.get('BATTERY_MIN_PCT', 20.0))
+        self.BATTERY_HOLD_S = float(saved_params.get('BATTERY_HOLD_S', 3.0))
         self.SEARCH_TIMEOUT_S = saved_params.get('SEARCH_TIMEOUT_S', 30.0)
         self.READY_TIMEOUT_S = saved_params.get('READY_TIMEOUT_S', 30.0)
+        self.CMD_TTL_S = float(saved_params.get('CMD_TTL_S', 0.4))
         self.MAV_SOURCE_SYSTEM = int(os.environ.get('MAV_SOURCE_SYSTEM', '241'))
 
         # Vision Global
         self.FOCAL_LENGTH_PX = saved_params.get('FOCAL_LENGTH_PX', 400)
         self.VISION_P_GAIN = saved_params.get('VISION_P_GAIN', 1.9)
-        self.VISION_SMOOTHING_ALPHA = saved_params.get('VISION_SMOOTHING_ALPHA', 0.6)
         self.ROI_TOP_CUTOFF_PERCENT = saved_params.get('ROI_TOP_CUTOFF_PERCENT', 0.20)
 
         # Misi Gate (Buoy)
-        self.GATE_WIDTH_METERS = saved_params.get('GATE_WIDTH_METERS', 1.0)
-        self.VISION_ENABLED_LEGS = [1,3,5] # Tidak di-tuning, dianggap konstan
+        self.GATE_WIDTH_METERS = saved_params.get('GATE_WIDTH_METERS', 2.0)  # addendum C
+        self.FUZZY_REF_GATE_WIDTH_M = float(saved_params.get('FUZZY_REF_GATE_WIDTH_M', 1.0))
         self.MIN_BUOY_AREA_PX = saved_params.get('MIN_BUOY_AREA_PX', 80)
         self.GATE_AREA_SIMILARITY_RATIO = saved_params.get('GATE_AREA_SIMILARITY_RATIO', 0.5)
 
         # Misi Foto Waypoint
-        self.STOP_AND_PHOTO_AT_WP = saved_params.get('STOP_AND_PHOTO_AT_WP', []) # Default: list kosong
-        self.WAYPOINT_PHOTO_STOP_DURATION_S = saved_params.get('WAYPOINT_PHOTO_STOP_DURATION_S', 3.0)
-        self.DETECTION_CONFIRM_DURATION_S = saved_params.get('DETECTION_CONFIRM_DURATION_S', 0.5)
 
         # Misi Box Hijau
         self.SEARCH_THRUST = saved_params.get('SEARCH_THRUST', 0.4)
@@ -94,8 +85,6 @@ class Config:
         self.RETREAT_DURATION_S = saved_params.get('RETREAT_DURATION_S', 0.5)
         self.BOX_WIDTH_METERS = saved_params.get('BOX_WIDTH_METERS', 0.4)
         self.BOX_APPROACH_DISTANCE_M = saved_params.get('BOX_APPROACH_DISTANCE_M', 2.0)
-        self.SAVE_GREEN_BOX_PHOTO = True # Tidak di-tuning
-        self.YAW_SEARCH_BOX = saved_params.get('YAW_SEARCH_BOX', -90)
         self.BOX_SEARCH_LATERAL_THRUST = saved_params.get('BOX_SEARCH_LATERAL_THRUST', -0.2)
         
         # Misi Box Biru
@@ -104,14 +93,12 @@ class Config:
         self.BLUE_BOX_LATERAL_OFFSET_M = saved_params.get('BLUE_BOX_LATERAL_OFFSET_M', -1.0)
         self.BLUE_BOX_ALIGN_THRUST = saved_params.get('BLUE_BOX_ALIGN_THRUST', 0.3)
         self.BLUE_BOX_SEARCH_THRUST = saved_params.get('BLUE_BOX_SEARCH_THRUST', 0.2)
-        self.BLUE_BOX_YAW_SEARCH = saved_params.get('BLUE_BOX_YAW_SEARCH', -90)
         
         # Misi Docking (Box Merah)
         self.RED_BOX_WIDTH_METERS = saved_params.get('RED_BOX_WIDTH_METERS', 0.6)
         self.RED_BOX_DOCK_DISTANCE_M = saved_params.get('RED_BOX_DOCK_DISTANCE_M', 1.0)
         self.DOCK_ALIGN_THRUST = saved_params.get('DOCK_ALIGN_THRUST', 0.4)
         self.DOCK_HOLD_DURATION_S = saved_params.get('DOCK_HOLD_DURATION_S', 5.0)
-        self.YAW_SEARCH_DOCK = saved_params.get('YAW_SEARCH_DOCK', 90)
 
         # YOLO & Video
         self.YOLO_FRAME_SKIP = saved_params.get('YOLO_FRAME_SKIP', 1)
@@ -126,4 +113,3 @@ class Config:
         self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 500)
         self.GATE_PASS_COOLDOWN_S = saved_params.get('GATE_PASS_COOLDOWN_S', 3.0)
         self.SECONDARY_CAMERA_INDEX = saved_params.get('SECONDARY_CAMERA_INDEX', 2)
-        self.SESSION_VIDEO_FPS = saved_params.get('SESSION_VIDEO_FPS', 10.0)
