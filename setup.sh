@@ -26,19 +26,24 @@ fi
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
-echo "Build core Rust (release)..."
-cargo build --release --manifest-path rust/Cargo.toml
+# target-cpu=native: build khusus mesin ini (CachyOS/laptop target). Aman karena
+# *.so hasil build di-gitignore dan selalu dibangun ulang di tiap mesin.
+echo "Build core Rust (release, native)..."
+RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path rust/Cargo.toml
 cp rust/target/release/libaterkia_rust.so rust/
 
-for grp in dialout video; do
+# Akses serial: uucp (Arch/CachyOS) atau dialout (Ubuntu/Debian); kamera: video
+for grp in uucp dialout video; do
   if id -nG "$USER" 2>/dev/null | grep -qw "$grp"; then
     echo "Grup OK: $grp"
+  elif [ "$grp" = "uucp" ] && id -nG "$USER" 2>/dev/null | grep -qw "dialout"; then
+    echo "Grup OK: dialout (menggantikan uucp)"
   else
     echo "PERINGATAN: user $USER belum di grup $grp. Jalankan: sudo usermod -aG $grp $USER (lalu logout/login)."
   fi
 done
 
 echo "Verifikasi ABI Rust..."
-python cek.py rust
+.venv/bin/python cek.py rust
 
 echo "SETUP SELESAI. Jalankan: ./run.sh"

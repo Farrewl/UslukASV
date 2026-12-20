@@ -1,7 +1,19 @@
-"""vision.py — deteksi ONNX via cv2.dnn (menggantikan ultralytics .pt tanpa torch)."""
-import cv2
+"""vision.py — deteksi ONNX ringan (onnxruntime bila ada, fallback cv2.dnn).
+
+Tidak butuh torch/ultralytics. Jumlah thread OpenCV dibatasi lewat env
+ASV_CV_THREADS (default 2) supaya thread kontrol 30 Hz tidak kelaparan CPU.
+"""
 import os
+
+import cv2
 import numpy as np
+
+cv2.setNumThreads(int(os.getenv("ASV_CV_THREADS", "2")))
+
+try:
+    import onnxruntime as _ort
+except Exception:  # tidak terpasang / Python terlalu baru (Arch/CachyOS)
+    _ort = None
 
 
 class _Box:
@@ -80,20 +92,50 @@ class OnnxYOLO:
                     if os.path.exists(cand):
                         p = cand
                         break
-        self.net = cv2.dnn.readNetFromONNX(p)
-        self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-        self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+        self.path_resolved = p
+        # CLAHE dibuat sekali; diterapkan setelah resize agar hemat CPU
+        self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        self.runtime = "opencv"
+        self.session = None
+        self.input_name = None
+        if _ort is not None:
+            try:
+                opts = _ort.SessionOptions()
+                opts.intra_op_num_threads = int(os.getenv("ASV_ORT_THREADS", "2"))
+                opts.inter_op_num_threads = 1
+                opts.graph_optimization_level = _ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                self.session = _ort.InferenceSession(p, sess_options=opts,
+                                                     providers=["CPUExecutionProvider"])
+                self.input_name = self.session.get_inputs()[0].name
+                self.runtime = "onnxruntime"
+            except Exception:
+                self.session = None
+        if self.session is None:
+            self.net = cv2.dnn.readNetFromONNX(p)
+            self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+            self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 
     def to(self, device):
         return self
+
+    def _enhance(self, img_bgr):
+        """CLAHE pada kanal L (LAB) untuk gambar yang sudah di-resize."""
+        lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        l = self.clahe.apply(l)
+        return cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
 
     def __call__(self, frame, verbose=False, imgsz=256, half=False, device='cpu', conf=0.25):
         fh, fw = frame.shape[:2]
         size = int(imgsz or 256)
         lb, ratio, (pad_x, pad_y) = _letterbox(frame, (size, size))
+        lb = self._enhance(lb)
         blob = cv2.dnn.blobFromImage(lb, 1.0 / 255.0, (lb.shape[1], lb.shape[0]), swapRB=True, crop=False)
-        self.net.setInput(blob)
-        out = self.net.forward()
+        if self.session is not None:
+            out = self.session.run(None, {self.input_name: blob})[0]
+        else:
+            self.net.setInput(blob)
+            out = self.net.forward()
 
         arr = _as_rows(out)
         if arr is None:

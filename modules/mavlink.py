@@ -1,4 +1,4 @@
-"""mavlink.py — deteksi port & koneksi PX4 Pixhawk (6C) lintas platform."""
+"""mavlink.py — deteksi port & koneksi PX4 Pixhawk (6C) di Linux."""
 import glob
 import os
 import socket
@@ -18,10 +18,26 @@ BAUDS = (115200, 57600, 921600, 460800)
 
 
 def list_candidates(preferred=None):
-    """Port serial yang mungkin dipakai flight controller (USB/telemetry)."""
+    """Port serial Linux yang mungkin dipakai flight controller (USB/telemetry).
+
+    Prioritas: /dev/serial/by-id/* (stabil antar-reboot), lalu ttyACM*/ttyUSB*
+    yang dikenal Pixhawk, lalu hasil enumerasi pyserial sebagai pelengkap.
+    """
     found = []
     if preferred and preferred != "auto":
         found.append(preferred)
+
+    # 1) by-id: nama stabil, tidak berubah saat kabel dicabut-pasang
+    for dev in sorted(glob.glob("/dev/serial/by-id/*")):
+        if dev not in found:
+            found.append(dev)
+
+    # 2) node CDC-ACM (Pixhawk USB) dan USB-serial (telemetry radio)
+    for dev in sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/ttyUSB*")):
+        if dev not in found:
+            found.append(dev)
+
+    # 3) pelengkap: deskripsi perangkat dari pyserial, perangkat berbobot dulu
     if _list_ports is not None:
         scored = []
         for p in _list_ports.comports():
@@ -34,10 +50,7 @@ def list_candidates(preferred=None):
         scored.sort(key=lambda t: t[0], reverse=True)
         for _, dev in scored:
             found.append(dev)
-    if os.name != "nt":
-        for dev in sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/ttyUSB*")):
-            if dev not in found:
-                found.append(dev)
+
     env = os.environ.get("ASV_MAVLINK")
     if env and env not in found:
         found.insert(0, env)
@@ -54,6 +67,12 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
         for rate in ([baud] if baud else BAUDS):
             try:
                 master = mavutil.mavlink_connection(port, baud=rate, source_system=source_system)
+            except PermissionError:
+                err = (f"{port}@{rate}: izin ditolak. Tambahkan user ke grup serial Linux: "
+                       f"sudo usermod -aG uucp $USER (Arch/CachyOS) atau "
+                       f"sudo usermod -aG dialout $USER (Ubuntu/Debian), lalu login ulang.")
+                print(f"PERINGATAN: {err}")
+                continue
             except Exception as e:
                 err = f"{port}@{rate}: {e}"
                 continue

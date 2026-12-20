@@ -19,5 +19,4 @@
 *.csv text eol=lf
 *.json text eol=lf
 *.sh  text eol=lf
-*.bat text eol=crlf
 *.webp binary

@@ -21,7 +21,12 @@ class Config:
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
-        self.CAMERA_MIRROR = saved_params.get('CAMERA_MIRROR', True)  # kamera TIDAK di-mirror (flip horizontal)
+        self.CAMERA_MIRROR = saved_params.get('CAMERA_MIRROR', False)  # kamera TIDAK di-mirror (flip horizontal)
+        # Kunci exposure/white balance lewat v4l2-ctl (opsional, default mati)
+        self.CAMERA_LOCK_EXPOSURE = bool(saved_params.get('CAMERA_LOCK_EXPOSURE', False))
+        self.CAMERA_LOCK_WB = bool(saved_params.get('CAMERA_LOCK_WB', False))
+        # Kualitas JPEG stream dashboard (45 hemat bandwidth/CPU)
+        self.STREAM_JPEG_QUALITY = int(saved_params.get('STREAM_JPEG_QUALITY', 45))
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
         self.GEOFENCE_POLYGON_ENU = saved_params.get('GEOFENCE_POLYGON_ENU', [])  # list [x, y] ENU meter relative to first fix
         self.ASV_ALLOW_NO_GEOFENCE = os.environ.get('ASV_ALLOW_NO_GEOFENCE', '0').lower() in ('1', 'true', 'yes')

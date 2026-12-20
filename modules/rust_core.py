@@ -8,16 +8,11 @@ Build: ./setup.sh  (atau: cargo build --release --manifest-path rust/Cargo.toml)
 """
 import ctypes
 import os
-import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-if os.name == "nt":
-    _CANDIDATES = ("aterkia_rust.dll", "libaterkia_rust.dll", "aterkia_core.dll")
-elif sys.platform == "darwin":
-    _CANDIDATES = ("libaterkia_rust.dylib", "libaterkia_core.dylib")
-else:
-    _CANDIDATES = ("libaterkia_rust.so", "libaterkia_core.so")
 _ROOT = os.path.dirname(_HERE)
+# Linux-only: satu nama pustaka, dicari di rust/ lalu rust/target/release/.
+_CANDIDATES = ("libaterkia_rust.so",)
 _SEARCH_DIRS = (
     os.path.join(_ROOT, "rust"),
     os.path.join(_ROOT, "rust", "target", "release"),
@@ -46,8 +41,9 @@ for _name in _CANDIDATES:
 
 AVAILABLE = lib is not None
 _BUILD_HINT = (
-    "core Rust belum di-build. Jalankan setup.sh (Linux) atau setup.bat (Windows),\n"
-    "atau manual: cargo build --release --manifest-path rust/Cargo.toml"
+    "core Rust belum di-build. Jalankan ./setup.sh\n"
+    "atau manual: RUSTFLAGS=\"-C target-cpu=native\" cargo build --release "
+    "--manifest-path rust/Cargo.toml && cp rust/target/release/libaterkia_rust.so rust/"
 )
 
 def _need():
@@ -55,7 +51,6 @@ def _need():
         raise RuntimeError(_BUILD_HINT + (f"\n({_last_err})" if _last_err else ""))
 
 _FN_CACHE = {}
-
 def _sig(name, argtypes, restype):
     _need()
     fn = _FN_CACHE.get(name)

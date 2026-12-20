@@ -1,5 +1,5 @@
 // Uji fungsi murni dashboard tanpa browser: node tests/test_ws_url.mjs
-// Addendum 2: koneksi lokal langsung (tanpa Gist/tunnel/modal/stepper).
+// Mode: lokal/LAN langsung; host publik memakai STATIC_TUNNEL_WS_URL (ngrok).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -12,14 +12,17 @@ const endMark = html.indexOf("PURE JS END");
 if (startMark < 0 || endMark < 0) throw new Error("marker PURE JS tidak ditemukan");
 
 const src = html.slice(html.indexOf("*/", startMark) + 2, html.lastIndexOf("/*", endMark));
-const build = new Function(
+const build = (loc) => new Function(
   "URL",
   "location",
-  src + "\nreturn { normalizeWsUrl, isLocalHost, isBlockedMixedContent };"
-);
-const http = { protocol: "http:" };
-const https = { protocol: "https:" };
-const api = build(URL, http);
+  src + "\nreturn { STATIC_TUNNEL_WS_URL, normalizeWsUrl, isLocalHost," +
+        " isBlockedMixedContent, normalizeTunnelUrl, resolveWsUrl };"
+)(URL, loc);
+
+const httpLocal = { protocol: "http:", hostname: "192.168.1.5" };
+const httpsPublic = { protocol: "https:", hostname: "aterolas.vercel.app" };
+const api = build(httpLocal);
+const pub = build(httpsPublic);
 
 let failed = 0;
 function eq(name, got, want) {
@@ -36,7 +39,6 @@ function present(name, needle) {
 /* ---- normalizeWsUrl ---- */
 eq("ws lokal", api.normalizeWsUrl("ws://192.168.1.5:8765/"), "ws://192.168.1.5:8765/");
 eq("ws tanpa path", api.normalizeWsUrl("ws://localhost:8765"), "ws://localhost:8765/");
-eq("ws fallback port", api.normalizeWsUrl("ws://10.0.0.7:8766/"), "ws://10.0.0.7:8766/");
 eq("wss", api.normalizeWsUrl("wss://asv.example/ws"), "wss://asv.example/ws");
 eq("http ditolak", api.normalizeWsUrl("http://localhost:8080"), null);
 eq("kosong ditolak", api.normalizeWsUrl(""), null);
@@ -49,46 +51,119 @@ eq("lan 172.16", api.isLocalHost("172.16.0.1"), true);
 eq("lan 172.31", api.isLocalHost("172.31.255.1"), true);
 eq("bukan lan 172.32", api.isLocalHost("172.32.0.1"), false);
 eq("localhost", api.isLocalHost("localhost"), true);
-eq("publik", api.isLocalHost("asv.example.com"), false);
+eq("sero", api.isLocalHost("0.0.0.0"), true);
+eq("publik", api.isLocalHost("aterolas.vercel.app"), false);
 eq("kosong", api.isLocalHost(""), false);
 
 /* ---- isBlockedMixedContent ---- */
 eq("ws di http aman", api.isBlockedMixedContent("ws://192.168.1.5:8765/"), false);
-eq("ws di https diblokir", build(URL, https).isBlockedMixedContent("ws://192.168.1.5:8765/"), true);
-eq("wss di https aman", build(URL, https).isBlockedMixedContent("wss://asv.example/ws"), false);
+eq("ws di https diblokir", pub.isBlockedMixedContent("ws://192.168.1.5:8765/"), true);
+eq("wss di https aman", pub.isBlockedMixedContent("wss://aterkia-asv.ngrok-free.app"), false);
 eq("url rusak dianggap blokir", api.isBlockedMixedContent("bukan-url"), true);
 
-/* ---- penghapusan Gist / tunnel / stepper / standby ---- */
-absent("Gist ID", "GIST_ID");
-absent("Gist file", "GIST_FILE");
-absent("Gist raw", "GIST_RAW_URL");
-absent("GitHub API", "api.github.com");
-absent("Cloudflare tunnel", "trycloudflare");
-absent("localStorage URL", "localStorage");
-absent("Stepper", "stepper");
-absent("stepForState", "stepForState");
-absent("Badge LIVE", "LIVE</span>");
-absent("Mode terang", "--bg:#F5F5F7");
-absent("query ?ws=", "?ws=");
+/* ---- normalizeTunnelUrl ---- */
+eq("https -> wss", api.normalizeTunnelUrl("https://aterkia-asv.ngrok-free.app"),
+   "wss://aterkia-asv.ngrok-free.app/");
+eq("wss tetap", api.normalizeTunnelUrl("wss://aterkia-asv.ngrok-free.app"),
+   "wss://aterkia-asv.ngrok-free.app/");
+eq("http -> ditolak jadi ws", api.normalizeTunnelUrl("http://aterkia-asv.ngrok-free.app"), "");
+eq("ws ditolak", api.normalizeTunnelUrl("ws://aterkia-asv.ngrok-free.app"), "");
+eq("kosong", api.normalizeTunnelUrl(""), "");
+eq("sampah", api.normalizeTunnelUrl("bukan-url"), "");
 
-/* ---- elemen wajib tetap ada ---- */
+/* ---- resolveWsUrl: lokal / LAN ---- */
+eq("lokal 192.168", api.resolveWsUrl({ protocol: "http:", hostname: "192.168.1.5" }),
+   "ws://192.168.1.5:8765/");
+eq("localhost", api.resolveWsUrl({ protocol: "http:", hostname: "localhost" }),
+   "ws://localhost:8765/");
+eq("0.0.0.0 -> 127.0.0.1", api.resolveWsUrl({ protocol: "http:", hostname: "0.0.0.0" }),
+   "ws://127.0.0.1:8765/");
+eq("lan 10 port kustom", api.resolveWsUrl({ protocol: "http:", hostname: "10.0.0.7", wsPort: 8766 }),
+   "ws://10.0.0.7:8766/");
+eq("lan 172.20", api.resolveWsUrl({ protocol: "http:", hostname: "172.20.1.2" }),
+   "ws://172.20.1.2:8765/");
+eq("lokal abaikan tunnel", api.resolveWsUrl({
+  protocol: "http:", hostname: "192.168.1.5",
+  staticTunnelUrl: "wss://aterkia-asv.ngrok-free.app" }),
+  "ws://192.168.1.5:8765/");
+
+/* ---- resolveWsUrl: publik + ngrok ---- */
+eq("https + ngrok valid", pub.resolveWsUrl({
+  protocol: "https:", hostname: "aterolas.vercel.app",
+  staticTunnelUrl: "wss://aterkia-asv.ngrok-free.app" }),
+  "wss://aterkia-asv.ngrok-free.app/");
+eq("https + https dinegosiasi ke wss", pub.resolveWsUrl({
+  protocol: "https:", hostname: "aterolas.vercel.app",
+  staticTunnelUrl: "https://aterkia-asv.ngrok-free.app" }),
+  "wss://aterkia-asv.ngrok-free.app/");
+eq("https tanpa domain statis", pub.resolveWsUrl({
+  protocol: "https:", hostname: "aterolas.vercel.app", staticTunnelUrl: "" }), "");
+eq("https domain tak aman ditolak", pub.resolveWsUrl({
+  protocol: "https:", hostname: "aterolas.vercel.app",
+  staticTunnelUrl: "ws://aterkia-asv.ngrok-free.app" }), "");
+eq("https sampah ditolak", pub.resolveWsUrl({
+  protocol: "https:", hostname: "aterolas.vercel.app",
+  staticTunnelUrl: "bukan-url" }), "");
+eq("default STATIC_TUNNEL_WS_URL ngrok-free.dev", pub.STATIC_TUNNEL_WS_URL,
+   "wss://gracelyn-inbound-uncontagiously.ngrok-free.dev");
+eq("resolve publik pakai domain ngrok-free.dev", pub.resolveWsUrl({
+  protocol: "https:", hostname: "aterolas.vercel.app" }),
+  "wss://gracelyn-inbound-uncontagiously.ngrok-free.dev/");
+
+/* ---- tidak ada lagi UI yang dihapus ---- */
+absent("badge LIVE", ">LIVE<");
+absent("LIVE pill", "LIVE</span>");
+absent("Menunggu frame", "Menunggu frame");
+absent("Green Box", "Green Box");
+absent("alt kamera utama", "kamera utama");
+absent("stepper", "stepForState");
+absent("modal setup", "setupModal");
+absent("prompt", "window.prompt");
+absent("localStorage", "localStorage");
+absent("Leaflet", "leaflet");
+absent("innerHTML", "innerHTML");
+absent("gist", "GIST");
+absent("api.github", "api.github.com");
+absent("trycloudflare", "trycloudflare");
+absent("cloudflared", "cloudflared");
+absent("cf_tunnel", "cf_tunnel");
+absent("FIXED_WSS_URL", "FIXED_WSS_URL");
+
+/* ---- layout lengkap yang harus ada ---- */
 present("marker start", "PURE JS START");
 present("marker end", "PURE JS END");
-present("logo mini", "./profile.webp");
+present("STATIC_TUNNEL_WS_URL", "STATIC_TUNNEL_WS_URL");
+present("resolveWsUrl", "resolveWsUrl");
 present("tema gelap", "#0B0E14");
 present("kartu gelap", "#121722");
-present("viewport CAM 2", "CAM 2 · SIDE");
-present("NO FEED", "NO FEED");
-present("badge koneksi", "DISCONNECTED");
+present("border halus", "rgba(255,255,255,.08)");
+present("tabular-nums", "tabular-nums");
+present("logo mini", "./profile.webp");
+present("satu badge arm", "DISARMED");
 present("badge FAULT", "FAULT");
+present("badge mode", "MODE");
+present("pill baterai", 'id="pill-batt"');
+present("pill heartbeat", 'id="pill-hb"');
+present("100dvh", "100dvh");
+present("overflow hidden", "overflow:hidden");
+present("CAM 1", "CAM 1");
+present("CAM 2", "CAM 2");
+absent("label side lama", "CAM 2 · SIDE");
+absent("arm di kotak kamera", "vlabel");
+present("NO FEED", "NO FEED");
+present("img display none", "#video,#video2{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}");
+present("object-fit contain", "object-fit:contain");
 present("kompas svg", "compass-needle");
 present("artificial horizon", "horizon-plane");
-present("radar canvas", "canvas id=\"track\"");
-present("validFrame base64", "okB64");
-present("port 8765", "8765");
-present("port 8766", "8766");
-present("watchdog 10 s", "10000");
+present("radar canvas", 'id="track"');
+present("radar min-height", "min-height:180px");
+present("rect-paced coords", 'id="coords"');
 present("reconnect 2 s", "2000");
+present("watchdog 10 s", "10000");
+
+/* urutan top bar: tidak ada duplikat badge arm */
+const armCount = (html.match(/id="pill-arm"/g) || []).length;
+eq("satu badge arm", armCount, 1);
 
 if (failed) { console.error(`${failed} assertion gagal`); process.exit(1); }
 console.log("ok: semua assertion dashboard lulus");

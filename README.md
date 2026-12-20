@@ -23,27 +23,30 @@ rust/                    core Rust + libaterkia_rust.so
 models/                  best5.onnx, box_hijau.onnx, blue_box.onnx, red_box.onnx
 ```
 
-## Pasang & Jalankan
+## Pasang & Jalankan (Linux — CachyOS / Arch / Ubuntu)
 
-### Linux (NUC/Jetson)
 ```bash
-./setup.sh     # setup venv + build Rust
+./setup.sh     # venv + dependency + build Rust native (target-cpu=native)
 ./run.sh       # jalankan ASV
 ```
 
-### Windows (NUC)
-Buka `Command Prompt` (CMD) di folder proyek:
-```bat
-setup.bat      # setup venv + build Rust
-run.bat        # jalankan ASV
-```
+Repo ini murni Linux (CachyOS / Arch / Ubuntu).
 
-Dashboard dapat diakses di `http://<IP-NUC>:8080`.
+- `.venv` wajib (menghindari PEP 668 pada Python sistem Arch/CachyOS).
+- Pustaka Rust dibangun dengan `RUSTFLAGS="-C target-cpu=native"` (khusus mesin
+  target; `libaterkia_rust.so` di-gitignore dan dibangun ulang di tiap mesin).
+- Grup akses perangkat: `sudo usermod -aG uucp,video $USER` (Arch/CachyOS) atau
+  `dialout,video` (Ubuntu/Debian), lalu login ulang.
+- Dashboard: `http://<IP-NUC>:8080` (atau `http://localhost:8080`).
 
 Override tanpa mengubah kode:
-- `ASV_CAMERA=2` pilih index kamera
-- `ASV_MAVLINK=/dev/ttyACM0` atau `COM8` pilih port Pixhawk (auto-detect `/dev/ttyACM*` / `COM*`)
+- `ASV_CAMERA=2` pilih index kamera (`/dev/video2` atau `/dev/cam_front`)
+- `ASV_MAVLINK=/dev/ttyACM0` pilih port Pixhawk (auto-detect `/dev/serial/by-id/*`, `/dev/ttyACM*`, `/dev/ttyUSB*`)
 - `ASV_BAUD=115200` paksa baud (default auto, urutan coba: 115200 → 57600 → 921600 → 460800)
+- `ASV_ALLOW_NO_TELEM=1` mode uji laptop tanpa Pixhawk (thruster tetap DISARMED/thrust 0)
+- `ASV_CV_THREADS=2`, `OMP_NUM_THREADS=2`, `OPENBLAS_NUM_THREADS=1` batas thread CPU
+- `CAMERA_LOCK_EXPOSURE` / `CAMERA_LOCK_WB` (di `tuning_params.json`, default `false`)
+  mengunci exposure/white balance lewat `v4l2-ctl` bila `v4l-utils` terpasang
 
 ## QGroundControl bareng Python (tanpa MAVProxy)
 
@@ -67,14 +70,36 @@ python3 cek.py px4      # port/baud + ATTITUDE/GPS/baterai
 python3 cek.py model    # deteksi + gambar kotak & titik tengah
 ```
 
-## Dashboard (Lokal / LAN Langsung)
+## Dashboard (Lokal / LAN)
 
-Dashboard adalah antarmuka web statis mandiri untuk TSI dan monitoring misi, **langsung tersambung tanpa internet / tanpa cloudflared / tanpa Gist**.
+Dashboard adalah antarmuka web statis mandiri (tanpa CDN, tanpa dependency luar).
 
-- Buka di browser: `http://localhost:8080` (dari NUC) atau `http://<IP-NUC>:8080` (dari laptop/HP yang satu jaringan Wi-Fi/router kapal).
-- Dashboard otomatis membuka WebSocket ke `ws://<hostname>:8765/` (rotasi fallback ke port `8766` jika 8765 sibuk, auto-reconnect tiap 2 detik, watchdog 10 detik).
-- Tampilan langsung aktif penuh (tanpa standby blocker): dual kamera (CAM 1 & CAM 2 · SIDE), kompas SVG, artificial horizon, bar THRUST/SPEED, telemetri misi, dan canvas radar.
+- Buka di browser: `http://localhost:8080` (dari NUC) atau `http://<IP-NUC>:8080` (dari laptop/HP di Wi-Fi yang sama).
+- Host lokal/LAN otomatis memakai `ws://<hostname>:8765/` (fallback `:8766` bila 8765 sibuk), auto-reconnect tiap 2 detik, watchdog socket basi 10 detik.
+- Tampilan 1 layar penuh: top bar (koneksi, arm, FAULT, mode, baterai, heartbeat), dual kamera `CAM 1` + `CAM 2 · SIDE`, kompas SVG, artificial horizon SVG, 9 tile telemetri, bar thrust, dan radar lintasan.
 
+## Akses dari Internet (ngrok Static Domain)
+
+Opsional, untuk membuka dashboard publik (mis. Vercel) tanpa input manual.
+
+1. **Sekali saja di NUC** — daftarkan authtoken ngrok dari terminal (jangan pernah ditulis ke file repo):
+   ```bash
+   ngrok config add-authtoken <TOKEN>
+   ```
+2. **Pilih domain statis** di dashboard ngrok, mis. `aterkia-asv.ngrok-free.app`.
+3. **Isi `STATIC_TUNNEL_WS_URL`** di bagian atas `<script>` `web/index.html`:
+   ```js
+   const STATIC_TUNNEL_WS_URL = "wss://aterkia-asv.ngrok-free.app";
+   ```
+4. **Set `TUNNEL_DOMAIN`** saat menjalankan program:
+   ```bash
+   TUNNEL_DOMAIN=aterkia-asv.ngrok-free.app ./run.sh
+   ```
+   `run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila `TUNNEL_DOMAIN` kosong atau `ngrok` belum ada, program tetap jalan dan hanya mencetak `[WARN]`.
+
+> **Peringatan:** pada paket gratis ngrok, browser bisa menampilkan halaman interstitial/peringatan
+> sebelum WebSocket upgrade dari Vercel. Uji dulu koneksi `wss://` dari halaman publik sebelum
+> pertandingan. Bila gagal atau venue tanpa internet, gunakan akses LAN langsung `http://<IP-NUC>:8080`.
 
 ## Tuning
 

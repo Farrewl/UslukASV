@@ -15,6 +15,9 @@ WS_HOST = "0.0.0.0"
 WS_PORT = 8765
 WEB_PORT = 8080
 
+# Kanal yang boleh diteruskan ke dashboard (monitor-only).
+ALLOWED_CHANNELS = ("asv_telemetry", "asv_vision", "asv_mission")
+
 # --- auth ---
 ASV_CONTROL_TOKEN = os.environ.get('ASV_CONTROL_TOKEN')
 if not ASV_CONTROL_TOKEN:
@@ -25,8 +28,6 @@ else:
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _WEB_DIR = os.path.join(os.path.dirname(_HERE), "web")
-_PAGE = os.path.join(_WEB_DIR, "index.html")
-_FALLBACK = b"<h1>ASV</h1><p>web/index.html tidak ditemukan.</p>"
 
 
 class _LoopQueue:
@@ -128,7 +129,7 @@ async def serve():
                 item = await sub.q.queue.get()
                 if not isinstance(item, dict): continue
                 # whitelist channel
-                if item.get("channel") not in ("asv_telemetry", "asv_vision", "asv_mission"):
+                if item.get("channel") not in ALLOWED_CHANNELS:
                     continue
                 data = item.get("data")
                 if data is not None:

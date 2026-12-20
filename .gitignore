@@ -10,8 +10,6 @@ __pycache__/
 rust/target/
 **/*.rs.bk
 *.so
-*.dylib
-*.dll
 
 # Runtime output & data lapangan
 captures/

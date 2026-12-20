@@ -4,7 +4,7 @@ Dokumen ini menjelaskan cara menjalankan dashboard monitoring Aterkia ASV untuk 
 
 ## 1. Akses Dashboard Lokal / LAN
 
-Dashboard Aterkia ASV bersifat **monitor-only statis murni** (tanpa CDN, tanpa dependency eksternal, tanpa font pihak ketiga) dan bekerja sepenuhnya offline di jaringan lokal.
+Dashboard Aterkia ASV berjalan di Linux (CachyOS/Arch) dan bersifat **monitor-only statis murni** (tanpa CDN, tanpa dependency eksternal, tanpa font pihak ketiga) dan bekerja sepenuhnya offline di jaringan lokal.
 
 1. **Dari NUC**:
    Buka browser di NUC: `http://localhost:8080`
@@ -37,3 +37,14 @@ http://<IP-NUC>:8080
 ```
 
 `run.sh` akan secara otomatis mengaktifkan virtualenv `.venv`, memuat `.env` jika ada, memeriksa status geofence (dengan warning keras jika belum dikonfigurasi), dan menjalankan `main.py`.
+
+## 4. Akses Internet via ngrok Static Domain (Opsional)
+
+1. Sekali saja di NUC: `ngrok config add-authtoken <TOKEN>` (dari terminal, tidak disimpan di repo).
+2. Isi `STATIC_TUNNEL_WS_URL = "wss://<domain-statis-ngrok>"` di bagian atas `<script>` `web/index.html`.
+3. Jalankan dengan `TUNNEL_DOMAIN=<domain-statis-ngrok> ./run.sh`.
+4. Log ngrok: `/tmp/aterkia_ngrok.log`.
+
+Catatan paket gratis ngrok: halaman interstitial browser dapat mengganggu WebSocket upgrade dari
+host publik (Vercel). Uji lebih dulu; bila gagal atau tanpa internet, pakai akses LAN
+`http://<IP-NUC>:8080`.

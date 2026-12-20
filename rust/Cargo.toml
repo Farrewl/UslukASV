@@ -6,3 +6,10 @@ edition = "2021"
 [lib]
 name = "aterkia_rust"
 crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# Wajib unwind: extern "C" memakai std::panic::catch_unwind sebagai batas aman FFI.
+panic = "unwind"
