@@ -118,7 +118,7 @@
     <div class="vcard main">
       <div class="vstrip">
         <span>CAM 1</span>
-        <span class="vmeta"><span id="nav-status1">—</span><span id="fps1">— FPS</span></span>
+        <span class="vmeta"><span id="fps1">— FPS</span></span>
       </div>
       <div class="viewport">
         <div class="video-empty" id="empty1">NO FEED</div>
@@ -128,7 +128,7 @@
     <div class="vcard sec">
       <div class="vstrip">
         <span>CAM 2</span>
-        <span class="vmeta"><span id="nav-status2">—</span><span id="fps2">— FPS</span></span>
+        <span class="vmeta"><span id="fps2">— FPS</span></span>
       </div>
       <div class="viewport">
         <div class="video-empty" id="empty2">NO FEED</div>
@@ -542,12 +542,6 @@ function vis(m) {
   }
 
   const info = m.info || {};
-  const ns = typeof info.nav_status === "string" ? info.nav_status : "—";
-  $("nav-status1").textContent = ns;
-  $("nav-status2").textContent = ns;
-  const bad = ns === "CAM_FAULT" || ns === "TIMEOUT";
-  $("nav-status1").style.color = bad ? "#FF3B30" : "#C7CEDA";
-  $("nav-status2").style.color = bad ? "#FF3B30" : "#C7CEDA";
 
   if (num(info.gate_error) != null) put("t-gerr", info.gate_error, " px");
   if (num(info.gate_dist) != null) put("t-gdist", info.gate_dist, " m");
