@@ -5,8 +5,8 @@ dan geometri gate/box semuanya dieksekusi fungsi Rust di dalam
 modules/rust/libaterkia_rust.so (Linux) atau modules/rust/aterkia_rust.dll
 (Windows). Lihat modules/rust/src/lib.rs.
 
-Build Linux  : ./modules/scripts/setup.sh
-Build Windows: modules\\scripts\\setup.bat
+Build Linux  : ./setup.sh
+Build Windows: setup.bat
 """
 import ctypes
 import os
@@ -48,14 +48,14 @@ for _name in _CANDIDATES:
 AVAILABLE = lib is not None
 if sys.platform == "win32":
     _BUILD_HINT = (
-        "core Rust belum di-build. Jalankan modules\\scripts\\setup.bat\n"
+        "core Rust belum di-build. Jalankan setup.bat\n"
         "atau manual: set \"RUSTFLAGS=-C target-cpu=native\" && "
         "cargo build --release --manifest-path modules\\rust\\Cargo.toml && "
         "copy /y modules\\rust\\target\\release\\aterkia_rust.dll modules\\rust\\"
     )
 else:
     _BUILD_HINT = (
-        "core Rust belum di-build. Jalankan ./modules/scripts/setup.sh\n"
+        "core Rust belum di-build. Jalankan ./setup.sh\n"
         "atau manual: RUSTFLAGS=\"-C target-cpu=native\" cargo build --release "
         "--manifest-path modules/rust/Cargo.toml && "
         "cp modules/rust/target/release/libaterkia_rust.so modules/rust/"

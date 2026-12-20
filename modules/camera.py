@@ -125,7 +125,10 @@ def _log_devices_once():
     if not devs:
         print("[kamera] tidak ada /dev/video* terdeteksi")
         return
-    txt = ", ".join(d + (f" -> {b}" if b else "") for d, b in devs)
+    txt = ", ".join(
+        d + (f" -> {b}" if b else "")
+        + (" [bawaan laptop, dilewati]" if _is_builtin(os.path.basename(d)[5:]) else "")
+        for d, b in devs)
     print(f"[kamera] device terdeteksi: {txt}")
 
 
@@ -138,6 +141,39 @@ def _strict_mode(strict, preferred):
     if isinstance(preferred, str) and not preferred.isdigit():
         return True
     return bool((os.environ.get("ASV_CAMERA") or "").strip())
+
+
+# Kamera bawaan laptop ditandai lewat nama sysfs (Linux). Windows tidak
+# menyediakan nama device lewat OpenCV; atur index/path manual di config.
+_BUILTIN_HINTS = ("integrated camera", "internal camera", "laptop")
+
+
+def _device_name(index):
+    if _IS_WIN:
+        return ""
+    try:
+        with open(f"/sys/class/video4linux/video{int(index)}/name") as f:
+            return f.read().strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def _is_builtin(index):
+    name = _device_name(index).lower()
+    return any(h in name for h in _BUILTIN_HINTS)
+
+
+def _allow_builtin():
+    return os.environ.get("ASV_ALLOW_BUILTIN_CAM", "0").strip().lower() in ("1", "true", "yes")
+
+
+def _path_index(path):
+    """Index /dev/videoN dari path atau symlink udev; None bila bukan video node."""
+    rp = _realpath(path) or str(path)
+    base = os.path.basename(rp)
+    if base.startswith("video") and base[5:].isdigit():
+        return int(base[5:])
+    return None
 
 
 def _candidate_indexes(preferred, exclude=None):
@@ -162,6 +198,8 @@ def _candidate_indexes(preferred, exclude=None):
     if not _IS_WIN and excl_paths:
         indexes = [i for i in indexes
                    if _realpath(f"/dev/video{i}") not in excl_paths]
+    if not _allow_builtin():
+        indexes = [i for i in indexes if not _is_builtin(i)]
     return indexes
 
 
@@ -244,14 +282,15 @@ def _open_path(path, width, height, fps):
 
 
 def open_camera(preferred=0, width=None, height=None, fps=None, exclude=None,
-                lock_exposure=False, lock_wb=False, strict=None, label="Kamera"):
+                lock_exposure=False, lock_wb=False, strict=None, label="Kamera",
+                env_override=True):
     """Return (cap, index|path) kamera yang benar-benar mengirim frame.
 
     Mode ketat (strict/asv_camera_strict/path/ASV_CAMERA) tidak pernah
     fallback diam-diam ke index lain; target yang disetel dicoba ulang oleh
     pemanggil (backoff) sampai perangkat tersedia.
     """
-    env = os.environ.get("ASV_CAMERA")
+    env = os.environ.get("ASV_CAMERA") if env_override else None
     if env is not None and env.strip() != "":
         preferred = int(env) if env.strip().isdigit() else env.strip()
 
@@ -263,6 +302,11 @@ def open_camera(preferred=0, width=None, height=None, fps=None, exclude=None,
     if isinstance(preferred, str) and not preferred.isdigit():
         if _IS_WIN:
             print(f"PERINGATAN: path kamera {preferred} diabaikan di Windows; pakai indeks numerik.")
+        elif not _allow_builtin() and _is_builtin(_path_index(preferred)):
+            print(f"PERINGATAN: {label} {preferred} adalah kamera bawaan laptop "
+                  f"({_device_name(_path_index(preferred))}); dilewati. "
+                  f"Set ASV_ALLOW_BUILTIN_CAM=1 bila memang ingin memakainya.")
+            return None, None
         elif _realpath(preferred) in excl_paths:
             print(f"PERINGATAN: {label} {preferred} sama dengan kamera yang sudah dipakai.")
             return None, None
@@ -278,6 +322,10 @@ def open_camera(preferred=0, width=None, height=None, fps=None, exclude=None,
             return None, None
 
     if strict and isinstance(preferred, int):
+        if not _allow_builtin() and _is_builtin(preferred):
+            print(f"PERINGATAN: {label} index {preferred} adalah kamera bawaan laptop "
+                  f"({_device_name(preferred)}); dilewati.")
+            return None, None
         if preferred in excl_idx:
             print(f"PERINGATAN: {label} index {preferred} sama dengan kamera yang sudah dipakai.")
             return None, None

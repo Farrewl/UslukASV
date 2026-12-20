@@ -96,6 +96,34 @@ def list_candidates(preferred=None):
 MAVLINK_SOURCE_SYSTEM = 241  # source khusus, tidak bercampur dengan QGC (sysid 255)
 
 
+def _is_autopilot_heartbeat(msg, own_system):
+    """Heartbeat dari autopilot (PX4), bukan heartbeat/gcs milik kita sendiri.
+
+    PX4: srcSystem=1, srcComponent=1, autopilot=MAV_AUTOPILOT_PX4 (12).
+    QGC/MAVProxy mengirim autopilot=MAV_AUTOPILOT_INVALID (8) -> ditolak.
+    """
+    if msg is None or msg.get_type() != 'HEARTBEAT':
+        return False
+    if msg.get_srcSystem() == own_system:
+        return False
+    if msg.autopilot == mavutil.mavlink.MAV_AUTOPILOT_INVALID:
+        return False
+    return True
+
+
+def _wait_autopilot_heartbeat(master, own_system, timeout_s):
+    """Cari heartbeat autopilot yang valid; None bila habis waktu."""
+    deadline = time.monotonic() + float(timeout_s)
+    while time.monotonic() < deadline:
+        try:
+            msg = master.recv_match(type='HEARTBEAT', blocking=True, timeout=0.2)
+        except Exception:
+            return None
+        if _is_autopilot_heartbeat(msg, own_system):
+            return msg
+    return None
+
+
 def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOURCE_SYSTEM):
     """Coba semua port + baud sampai ada heartbeat. Return (master, label) atau (None, err)."""
     err = "tidak ada port serial"
@@ -116,16 +144,16 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
             except Exception as e:
                 err = f"{port}@{rate}: {e}"
                 continue
-            try:
-                hb = master.wait_heartbeat(timeout=timeout_s)
-            except TypeError:
-                hb = None
-            except Exception as e:
-                err = f"{port}@{rate}: {e}"
-                hb = None
+            hb = _wait_autopilot_heartbeat(master, source_system, timeout_s)
             if hb is not None:
+                # Jangan pakai source_system/source_component lokal (241/0):
+                # itu sysid kita sendiri, bukan target Pixhawk.
+                tgt_sys = hb.get_srcSystem()
+                tgt_comp = hb.get_srcComponent() or 1
+                master.target_system = tgt_sys
+                master.target_component = tgt_comp
                 print(f"PX4 terhubung: {port}@{rate} "
-                      f"(sysid {master.source_system}, comp {master.source_component})")
+                      f"(target sysid {tgt_sys}, comp {tgt_comp}, autopilot {hb.autopilot})")
                 return master, f"{port}@{rate}"
             try:
                 master.close()
@@ -136,17 +164,21 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
 
 
 def request_streams(master, hz=10):
-    """Minta ATTITUDE/POSISI/BATERAI rutin ke PX4."""
+    """Minta ATTITUDE/POSISI/BATERAI rutin ke PX4 (target_component=1)."""
     try:
+        tgt_sys = master.target_system or 1
+        tgt_comp = master.target_component or 1
+        master.target_component = tgt_comp
         master.mav.request_data_stream_send(
-            master.target_system, master.target_component,
-            mavutil.mavlink.MAV_DATA_STREAM_ALL, hz, 1)
-        for name in ("ATTITUDE", "GLOBAL_POSITION_INT", "SYS_STATUS",
-                     "GPS_RAW_INT", "BATTERY_STATUS", "VFR_HUD"):
+            tgt_sys, tgt_comp, mavutil.mavlink.MAV_DATA_STREAM_ALL, hz, 1)
+        # MAV_CMD_SET_MESSAGE_INTERVAL eksplisit: sebagian build PX4 tidak
+        # mengirim GPS/BATTERY bila hanya mengandalkan DATA_STREAM_ALL.
+        for name in ("ATTITUDE", "SYS_STATUS", "BATTERY_STATUS",
+                     "GPS_RAW_INT", "GLOBAL_POSITION_INT", "VFR_HUD"):
             mid = getattr(mavutil.mavlink, f"MAVLINK_MSG_ID_{name}", None)
             if mid:
                 master.mav.command_long_send(
-                    master.target_system, master.target_component,
+                    tgt_sys, tgt_comp,
                     mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                     mid, int(1e6 / hz), 0, 0, 0, 0, 0)
     except Exception as e:

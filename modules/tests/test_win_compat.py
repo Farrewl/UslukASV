@@ -110,11 +110,10 @@ def test_paths_point_into_modules():
 
 
 def test_scripts_present_and_bat_crlf():
-    scripts = os.path.join(ROOT, "modules", "scripts")
-    for name in ("setup.sh", "run.sh", "setup.bat", "run.bat", "cek.py"):
-        assert os.path.isfile(os.path.join(scripts, name)), name
+    for name in ("setup.sh", "run.sh", "setup.bat", "run.bat"):
+        assert os.path.isfile(os.path.join(ROOT, name)), name
     for name in ("setup.bat", "run.bat"):
-        raw = open(os.path.join(scripts, name), "rb").read()
+        raw = open(os.path.join(ROOT, name), "rb").read()
         assert not raw.startswith(b"\xef\xbb\xbf"), name + " BOM"
         assert raw.count(b"\n") == raw.count(b"\r\n"), name + " bukan CRLF murni"
         raw.decode("ascii")

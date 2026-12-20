@@ -5,7 +5,7 @@ After=network.target
 [Service]
 User=ibnu
 WorkingDirectory=/home/ibnu/Downloads/URDC/uslukV2
-ExecStart=/bin/bash /home/ibnu/Downloads/URDC/uslukV2/modules/scripts/run.sh
+ExecStart=/bin/bash /home/ibnu/Downloads/URDC/uslukV2/run.sh
 Restart=on-failure
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1

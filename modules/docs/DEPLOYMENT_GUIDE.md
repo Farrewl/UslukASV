@@ -30,26 +30,26 @@ Dashboard akan otomatis tersambung ke WebSocket `ws://<IP-NUC>:8765/` (fallback 
 
 ```bash
 # 1. Jalankan program navigasi utama (Linux)
-./modules/scripts/setup.sh      # sekali saja
-./modules/scripts/run.sh
+./setup.sh      # sekali saja
+./run.sh
 
 # 2. Buka dashboard di browser
 http://<IP-NUC>:8080
 ```
 
-`modules/scripts/run.sh` akan memakai virtualenv `.venv` di root repo, memeriksa lib
+`run.sh` akan memakai virtualenv `.venv` di root repo, memeriksa lib
 Rust `modules/rust/libaterkia_rust.so`, memeriksa status geofence (warning keras bila
 belum dikonfigurasi), lalu menjalankan `main.py`.
 
 ### Windows 10/11 NUC
 
 ```bat
-modules\scripts\setup.bat      :: sekali saja: .venv + dependency + aterkia_rust.dll
-modules\scripts\run.bat
+setup.bat      :: sekali saja: .venv + dependency + aterkia_rust.dll
+run.bat
 ```
 
 `run.bat` default `AUTO_START_NGROK=1` dan `ASV_AUTOSTART=1`: satu perintah
-`modules\scripts\run.bat` (atau `run.bat` di root) menyalakan ngrok Static Domain ke
+`run.bat` menyalakan ngrok Static Domain ke
 `http://127.0.0.1:8765` lalu menjalankan `main.py`. Bila `ngrok.exe` sudah berjalan,
 auto-start dilewati. Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat`.
 
@@ -57,8 +57,8 @@ auto-start dilewati. Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat
 
 1. Sekali saja di NUC: `ngrok config add-authtoken <TOKEN>` (dari terminal, tidak disimpan di repo).
 2. Isi `STATIC_TUNNEL_WS_URL = "wss://<domain-statis-ngrok>"` di bagian atas `<script>` `web/index.html`.
-3. Jalankan dengan `TUNNEL_DOMAIN=<domain-statis-ngrok> ./modules/scripts/run.sh` (Linux) atau
-   `modules\scripts\run.bat` (default `AUTO_START_NGROK=1`, Windows).
+3. Jalankan dengan `TUNNEL_DOMAIN=<domain-statis-ngrok> ./run.sh` (Linux) atau
+   `run.bat` (default `AUTO_START_NGROK=1`, Windows).
 4. Log ngrok: `/tmp/aterkia_ngrok.log` (Linux) atau `%TEMP%\aterkia_ngrok.log` (Windows).
 
 ### Vercel

@@ -4,6 +4,7 @@ Tidak butuh torch/ultralytics. Jumlah thread OpenCV dibatasi lewat env
 ASV_CV_THREADS (default 2) supaya thread kontrol 30 Hz tidak kelaparan CPU.
 """
 import os
+import re
 
 import cv2
 import numpy as np
@@ -49,24 +50,55 @@ def _letterbox(img, new_shape=(256, 256), stride=32):
                              cv2.BORDER_CONSTANT, value=(114, 114, 114))
     return img, r, (left, top)
 
-def _as_rows(out):
+def _read_onnx_names(path):
+    """Baca metadata `names` Ultralytics dari ONNX (mis. {0: 'green_ball', ...}).
+
+    Metadata ini yang menentukan jumlah kelas (nc) sebenarnya, sehingga
+    parser bisa membedakan anchor-free (4+nc) dari YOLOv5 (4+1+nc).
+    """
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+    except OSError:
+        return {}
+    for m in re.finditer(rb"\{(?:\s*\d+\s*:\s*'[^']*'\s*,?)+\}", data):
+        pairs = re.findall(r"(\d+)\s*:\s*'([^']*)'", m.group(0).decode('utf-8', 'ignore'))
+        if pairs:
+            return {int(k): v for k, v in pairs}
+    return {}
+
+
+def _as_rows(out, nc=None):
     """Normalisasi keluaran ONNX YOLO menjadi bentuk (N, 4+nc).
 
-    Model di repo ini keluarnya bisa [1,N,F] maupun [1,F,N] dengan F = 4+nc
-    (nc 1..3: box_hijau 5, buoy 6, blue/red box 5/7). Heuristik: bila dimensi
-    terkecil (selain batch) adalah jumlah fitur (4+nc) dan cukup kecil, maka
-    fitur ada di axis 0 dan perlu transposisi. Return None bila tak dikenali.
+    Layout didukung: [1,C,N] (fitur di baris) dan [1,N,C] (fitur di kolom),
+    dengan C = 4+nc (YOLOv8/v10/v11 anchor-free, tanpa objectness) atau
+    C = 5+nc (YOLOv5, dengan objectness). `nc` dari metadata ONNX dipakai
+    untuk memilih orientasi; tanpa metadata dipakai heuristik 5..7 kanal.
+    Return None bila tak dikenali.
     """
     arr = np.squeeze(np.asarray(out))
     if arr.ndim == 3 and arr.shape[0] == 1:
         arr = arr.reshape(arr.shape[1], arr.shape[2])
     if arr.ndim != 2 or arr.size == 0:
         return None
+    cands = ([4 + nc, 5 + nc] if nc else [])
     rows, cols = arr.shape
-    if 1 <= rows - 4 <= 3 and rows <= cols:
+    if cands:
+        if rows in cands and rows <= cols:
+            arr = arr.T
+        elif cols in cands:
+            pass
+        else:
+            return None
+    elif 5 <= rows <= 7 and rows <= cols:
         arr = arr.T
     arr = np.asarray(arr, dtype=np.float32)
-    if arr.ndim != 2 or not (5 <= arr.shape[1] <= 7) or arr.shape[0] < 1:
+    if arr.ndim != 2 or arr.shape[0] < 1:
+        return None
+    if cands and arr.shape[1] not in cands:
+        return None
+    if not cands and not (5 <= arr.shape[1] <= 7):
         return None
     if not np.all(np.isfinite(arr[:, :5])):
         return None
@@ -99,6 +131,9 @@ class OnnxYOLO:
         self.clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
         self.last_raw_max_conf = 0.0
         self.last_raw_shape = None
+        self.last_score_min = 0.0
+        self.last_score_max = 0.0
+        self.class_names = _read_onnx_names(p)
         self.runtime = "opencv"
         self.session = None
         self.input_name = None
@@ -116,8 +151,15 @@ class OnnxYOLO:
                 self.session = None
         if self.session is None:
             self.net = cv2.dnn.readNetFromONNX(p)
-            self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-            self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+            # cv2 >= 5 (graph engine baru) sudah CPU dan mengeluarkan warning
+            # "setPreferableTarget" bila dipanggil; cukup untuk cv2 < 5.
+            try:
+                _major = int(cv2.__version__.split('.')[0])
+            except Exception:
+                _major = 4
+            if _major < 5:
+                self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+                self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
 
     def to(self, device):
         return self
@@ -143,19 +185,36 @@ class OnnxYOLO:
             out = self.net.forward()
 
         self.last_raw_shape = tuple(np.asarray(out).shape)
-        arr = _as_rows(out)
+        nc = len(self.class_names) or None
+        arr = _as_rows(out, nc)
         if arr is None:
             return [_Result([])]
 
         boxes = arr[:, :4]
-        scores_all = arr[:, 4:]
+        # Anchor-free YOLOv8/v10/v11: C = 4+nc, skor kelas langsung di 4:.
+        # YOLOv5: C = 5+nc, kolom 4 = objectness, skor kelas di 5:.
+        has_objectness = nc is not None and arr.shape[1] == 5 + nc
+        obj = arr[:, 4] if has_objectness else None
+        scores_all = arr[:, 5:] if has_objectness else arr[:, 4:]
+        flat = [scores_all] + ([obj[:, None]] if obj is not None else [])
+        raw = np.concatenate(flat, axis=1)
+        self.last_score_min = float(np.min(raw)) if raw.size else 0.0
+        self.last_score_max = float(np.max(raw)) if raw.size else 0.0
+        # Sebagian export mengeluarkan logits; sigmoid hanya bila di luar [0,1].
+        if raw.size and (self.last_score_min < 0.0 or self.last_score_max > 1.0):
+            for i in range(len(flat)):
+                flat[i] = 1.0 / (1.0 + np.exp(-np.clip(flat[i], -60.0, 60.0)))
+            scores_all = flat[0]
+            if obj is not None:
+                obj = flat[1][:, 0]
         self.last_raw_max_conf = float(np.max(scores_all)) if scores_all.size else 0.0
         if scores_all.shape[1] == 1:
             cls_ids = np.zeros(len(arr), dtype=int)
-            confs = scores_all[:, 0]
         else:
             cls_ids = np.argmax(scores_all, axis=1)
-            confs = np.max(scores_all, axis=1)
+        confs = np.max(scores_all, axis=1)
+        if obj is not None:
+            confs = confs * obj
 
         kept_all = []
         for c in np.unique(cls_ids):

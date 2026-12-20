@@ -17,7 +17,22 @@ class Config:
                 print(f"PERINGATAN: Gagal membaca {TUNING_FILE}. Menggunakan nilai default. Error: {e}")
         
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
-        self.CAMERA_INDEX = int(os.environ.get('ASV_CAMERA', '1'))
+        # Kamera: index ("1") atau path udev stabil
+        # ("/dev/v4l/by-id/usb-...-video-index0").
+        # Urutan: env ASV_CAMERA > tuning_params.json key CAMERA_INDEX > 1.
+        # Nilai None/-1/"off" untuk SECONDARY mematikan kamera kedua.
+        def _cam_target(value):
+            if value is None or isinstance(value, bool):
+                return None
+            text = str(value).strip()
+            if text == "" or text.lower() in ("off", "none", "-", "disable", "disabled"):
+                return None
+            return int(text) if text.isdigit() else text
+
+        _env_cam = os.environ.get('ASV_CAMERA')
+        _cam = _cam_target(_env_cam if (_env_cam or '').strip() else
+                           saved_params.get('CAMERA_INDEX', 1))
+        self.CAMERA_INDEX = 1 if _cam is None else _cam
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
@@ -26,7 +41,9 @@ class Config:
         self.CAMERA_LOCK_EXPOSURE = bool(saved_params.get('CAMERA_LOCK_EXPOSURE', False))
         self.CAMERA_LOCK_WB = bool(saved_params.get('CAMERA_LOCK_WB', False))
         # Mode ketat: index/path kamera eksplisit tidak boleh fallback ke kamera lain
-        self.CAMERA_STRICT = os.environ.get('ASV_CAMERA_STRICT', '0').lower() in ('1', 'true', 'yes')
+        _strict_env = os.environ.get('ASV_CAMERA_STRICT')
+        _strict_val = _strict_env if _strict_env is not None else saved_params.get('CAMERA_STRICT', False)
+        self.CAMERA_STRICT = str(_strict_val).strip().lower() in ('1', 'true', 'yes')
         # CLAHE kanal L (toggle: vision_filter.clahe di JSON atau ASV_CLAHE=0/1)
         _vf = saved_params.get('vision_filter', {})
         self.VISION_CLAHE = bool(_vf.get('clahe', True)) if isinstance(_vf, dict) else True
@@ -125,4 +142,5 @@ class Config:
         self.GATE_VERTICAL_TOL_PX = saved_params.get('GATE_VERTICAL_TOL_PX', 110)
         self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 500)
         self.GATE_PASS_COOLDOWN_S = saved_params.get('GATE_PASS_COOLDOWN_S', 3.0)
-        self.SECONDARY_CAMERA_INDEX = saved_params.get('SECONDARY_CAMERA_INDEX', 2)
+        # None = kamera kedua dimatikan (tidak ada retry/backoff).
+        self.SECONDARY_CAMERA_INDEX = _cam_target(saved_params.get('SECONDARY_CAMERA_INDEX', None))

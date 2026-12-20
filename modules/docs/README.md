@@ -25,15 +25,14 @@ modules/
   rust/                    core Rust (src/lib.rs) + libaterkia_rust.so / aterkia_rust.dll
   deploy/                  asv.service + 99-aterkia-usb.rules
   docs/                    README.md + DEPLOYMENT_GUIDE.md
-  scripts/                 setup.sh/run.sh (Linux), setup.bat/run.bat (Windows), cek.py
   tests/                   pytest + test_ws_url.mjs
 ```
 
 ## Pasang & Jalankan (Linux — CachyOS / Arch / Ubuntu)
 
 ```bash
-./modules/scripts/setup.sh     # venv + dependency + build Rust native (target-cpu=native)
-./modules/scripts/run.sh       # jalankan ASV
+./setup.sh     # venv + dependency + build Rust native (target-cpu=native)
+./run.sh       # jalankan ASV
 ```
 
 Satu codebase untuk Linux (CachyOS / Arch / Ubuntu) dan Windows 10/11 NUC.
@@ -52,8 +51,8 @@ Build Tools** dengan workload *Desktop development with C++*, dan Rustup
 (`x86_64-pc-windows-msvc`).
 
 ```bat
-modules\scripts\setup.bat     :: sekali saja: .venv + dependency + build aterkia_rust.dll
-modules\scripts\run.bat       :: jalankan ASV (Ctrl+C = thrust 0 + disarm)
+setup.bat     :: sekali saja: .venv + dependency + build aterkia_rust.dll
+run.bat       :: jalankan ASV (Ctrl+C = thrust 0 + disarm)
 ```
 
 - `setup.bat` menyalin `modules\rust\target\release\aterkia_rust.dll` ke `modules\rust\`
@@ -65,7 +64,7 @@ modules\scripts\run.bat       :: jalankan ASV (Ctrl+C = thrust 0 + disarm)
 - `run.bat` default `AUTO_START_NGROK=1` + `ASV_AUTOSTART=1`: sekali jalan langsung
   menyalakan ngrok Static Domain ke `http://127.0.0.1:8765` lalu `main.py`.
   Set `set AUTO_START_NGROK=0` bila ngrok sudah dijalankan terpisah.
-- Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `modules\scripts\run.bat`.
+- Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat`.
 
 Override tanpa mengubah kode:
 - `ASV_CAMERA=2` pilih index kamera (`/dev/video2` atau `/dev/cam_front`)
@@ -82,22 +81,13 @@ Python satu-satunya yang memegang serial Pixhawk. Packet serial diteruskan dua a
 serial → QGC (`GCS_IP:GCS_PORT`) dan QGC → serial.
 
 ```bash
-GCS_FORWARD=1 GCS_IP=127.0.0.1 GCS_PORT=14550 ./modules/scripts/run.sh
+GCS_FORWARD=1 GCS_IP=127.0.0.1 GCS_PORT=14550 ./run.sh
 ```
 
 Di QGC tambahkan link UDP yang listen di port `14550`. Python akan mengirim telemetri ke port itu;
 QGC membalas dari alamatnya sendiri, lalu Python meneruskan balasan (Arm/Disarm, ganti mode,
 GPS virtual) langsung ke Pixhawk. Tidak perlu MAVProxy, tidak ada `Device or resource busy`.
 Saat program berhenti (`q` / Ctrl+C), thruster dikirim netral `0` sebelum socket dan serial ditutup.
-
-## Cek cepat
-
-```bash
-python3 modules/scripts/cek.py kamera   # kamera: backend + index
-python3 modules/scripts/cek.py px4      # port/baud tty atau COM*
-python3 modules/scripts/cek.py model    # semua ONNX di modules/models/
-python3 modules/scripts/cek.py rust     # ABI + latensi FFI
-```
 
 ## Dashboard (Lokal / LAN)
 
@@ -122,9 +112,9 @@ Opsional, untuk membuka dashboard publik (mis. Vercel) tanpa input manual.
    ```
 4. **Set `TUNNEL_DOMAIN`** saat menjalankan program:
    ```bash
-   TUNNEL_DOMAIN=aterkia-asv.ngrok-free.app ./modules/scripts/run.sh
+   TUNNEL_DOMAIN=aterkia-asv.ngrok-free.app ./run.sh
    ```
-   `modules/scripts/run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila sudah ada proses `ngrok` berjalan (`pgrep -x ngrok`), auto-start dilewati. Set `AUTO_START_NGROK=0` untuk mematikan auto-start sepenuhnya (default Windows = 1).
+   `run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila sudah ada proses `ngrok` berjalan (`pgrep -x ngrok`), auto-start dilewati. Set `AUTO_START_NGROK=0` untuk mematikan auto-start sepenuhnya (default Windows = 1).
 5. **Vercel**: bila dashboard publik di-host dari repo ini, set *Root Directory* = `modules/web`.
 
 > **Peringatan:** pada paket gratis ngrok, browser bisa menampilkan halaman interstitial/peringatan

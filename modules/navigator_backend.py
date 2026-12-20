@@ -280,6 +280,7 @@ class VisionOffboardNavigator:
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
             lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
             lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False),
+            strict=getattr(self.config, 'CAMERA_STRICT', None),
             label="CAM 1")
         # Warm-up: baca frame pertama agar staleness timer dimulai dari sekarang
         if self.cap is not None:
@@ -294,7 +295,9 @@ class VisionOffboardNavigator:
         self.image_center_x = self.processing_width / 2.0
         self.roi_top_y_cutoff = int(self.processing_height * self.config.ROI_TOP_CUTOFF_PERCENT)
 
-        self.master, mav_label = mav_mod.connect(self.config.SERIAL_PORT, self.config.BAUD_RATE)
+        self.master, mav_label = mav_mod.connect(
+            self.config.SERIAL_PORT, self.config.BAUD_RATE,
+            source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)))
         if self.master:
             self.mav_link = mav_label
             self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
@@ -356,18 +359,34 @@ class VisionOffboardNavigator:
             self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
             self._send_heartbeat()
             time.sleep(1.0 / 30.0)
+        self._prep_acks = []
+        self._prep_texts = []
+        mode_req = None
         for _ in range(30):
-            self._mav_write("set_mode", lambda: self.master.set_mode('OFFBOARD'))
+            mode_req = self._mav_write("set_mode", lambda: self.master.set_mode('OFFBOARD'))
+            self._update_telemetry()
             self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
             time.sleep(0.1)
-        self._mav_write("arm", lambda: self.master.arducopter_arm())
+        arm_req = self._mav_write("arm", lambda: self.master.arducopter_arm())
         for _ in range(40):
             self._update_telemetry()
             if self.armed and (self.flight_mode or '').upper() == 'OFFBOARD':
                 print("OFFBOARD + ARMED OK")
                 return True
             time.sleep(0.05)
-        print("FATAL: arm/OFFBOARD gagal")
+        # Diagnosa penolakan pre-arm/OFFBOARD: COMMAND_ACK + STATUSTEXT PX4.
+        self._update_telemetry()
+        print(f"FATAL: arm/OFFBOARD gagal "
+              f"(armed={self.armed}, mode={self.flight_mode}, "
+              f"set_mode_ok={mode_req}, arm_ok={arm_req})")
+        ack_names = {getattr(mavutil.mavlink, n): n for n in dir(mavutil.mavlink)
+                     if n.startswith('MAV_RESULT_')}
+        for cmd, res in (getattr(self, '_prep_acks', None) or [])[-6:]:
+            print(f"  COMMAND_ACK cmd={cmd} result={res} ({ack_names.get(res, '?')})")
+        for text in (getattr(self, '_prep_texts', None) or [])[-5:]:
+            print(f"  STATUSTEXT: {text}")
+        self._prep_acks = None
+        self._prep_texts = None
         return False
 
     def _control_loop(self):
@@ -485,6 +504,8 @@ class VisionOffboardNavigator:
         if not self.master:
             self._mav_reconnect()
             return
+        if not hasattr(self.master, 'recv_match'):
+            return  # master tiruan di unit test
         try:
             msg = self.master.recv_match(blocking=False)
         except Exception:
@@ -512,19 +533,47 @@ class VisionOffboardNavigator:
                 try: self.flight_mode = mavutil.mode_string_v10(msg)
                 except Exception: self.flight_mode = str(msg.custom_mode)
             elif t == 'SYS_STATUS':
-                v = msg.voltage_battery / 1000.0
-                self.current_voltage = v if v > 1.0 else None
-                b = msg.battery_remaining
-                self.current_battery_pct = float(b) if 0 < b <= 100 else None
+                # 65535 = UINT16_MAX / sentinel PX4 "tidak diketahui":
+                # jangan dibaca 65.535 V. battery_remaining -1 juga sentinel.
+                v_raw = getattr(msg, 'voltage_battery', 65535)
+                if 0 < v_raw < 65535:
+                    self.current_voltage = v_raw / 1000.0
+                    self._volt_src = 'sys'
+                elif getattr(self, '_volt_src', None) != 'bat':
+                    self.current_voltage = None
+                b = getattr(msg, 'battery_remaining', -1)
+                if getattr(self, '_pct_src', None) != 'bat':
+                    self.current_battery_pct = float(b) if 0 <= b <= 100 else None
             elif t == 'BATTERY_STATUS':
-                cells = [c for c in (msg.voltages or []) if 0 < c < 65535]
+                cells = [c for c in (getattr(msg, 'voltages', None) or []) if 0 < c < 65535]
                 if cells:
                     self.current_voltage = sum(cells) / 1000.0
-                b = msg.battery_remaining
-                if 0 < b <= 100:
+                    self._volt_src = 'bat'
+                elif getattr(self, '_volt_src', None) != 'sys':
+                    self.current_voltage = None
+                b = getattr(msg, 'battery_remaining', -1)
+                if 0 <= b <= 100:
                     self.current_battery_pct = float(b)
+                    self._pct_src = 'bat'
+                elif getattr(self, '_pct_src', None) != 'sys':
+                    self.current_battery_pct = None
             elif t == 'VFR_HUD':
                 self.current_groundspeed = float(msg.groundspeed)
+            elif t == 'COMMAND_ACK':
+                self.last_ack = (int(msg.command), int(msg.result))
+                acks = getattr(self, '_prep_acks', None)
+                if acks is not None:
+                    acks.append(self.last_ack)
+            elif t == 'STATUSTEXT':
+                text = str(getattr(msg, 'text', ''))
+                self.last_statustext = text
+                if text and text != getattr(self, '_last_statustext_logged', None):
+                    self._last_statustext_logged = text
+                    print(f"PX4 STATUSTEXT [{getattr(msg, 'severity', 0)}]: {text}")
+                texts = getattr(self, '_prep_texts', None)
+                if texts is not None and text:
+                    texts.append(text)
+                    del texts[:-10]
             elif t == 'GPS_RAW_INT':
                 self.gps_fix, self.gps_sats = msg.fix_type, msg.satellites_visible
                 eph_cm = getattr(msg, 'eph', 0)
@@ -654,6 +703,8 @@ class VisionOffboardNavigator:
         allow_no_telem = os.environ.get('ASV_ALLOW_NO_TELEM', '0').lower() in ('1', 'true', 'yes')
         deadline = time.monotonic() + timeout
         while self.running and self.state == "READY":
+            if getattr(self, 'master', None) is not None:
+                self._update_telemetry()
             self._publish_telemetry()
             if getattr(self, 'cap2', None) is not None:
                 self._update_secondary()
@@ -662,7 +713,9 @@ class VisionOffboardNavigator:
             if ret:
                 f = cv2.resize(frame_h, (self.processing_width, self.processing_height))
                 self._set_cam_ok(True)
-                self._stream_frame(f, "READY_WAIT")
+                dets = self._detect_objects(f, self.gate_model)
+                counts = self._visualize(f, dets, None, None, None)
+                self._stream_frame(f, "READY_WAIT", counts)
             telem_ok = (self.master is not None and (time.monotonic() - self.last_hb_rx) <= 2.0) or allow_no_telem
             cam_ok = self.cam_ok() and getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
             gf_ok = (self.geofence.status == "OK") or \
@@ -703,6 +756,7 @@ class VisionOffboardNavigator:
                 self._update_secondary()
             # Dashboard harus tetap menerima frame walau belum START/READY:
             # tanpa ini klien hanya melihat telemetri dan terus "NO FEED".
+            self._update_telemetry()
             ret, frame_h = self._read_main()
             if ret:
                 self._set_cam_ok(True)
@@ -710,7 +764,10 @@ class VisionOffboardNavigator:
                 if self.roi_top_y_cutoff > 0:
                     cv2.rectangle(frame, (0, 0),
                                   (self.processing_width, self.roi_top_y_cutoff), (0, 0, 0), -1)
-                self._stream_frame(frame, "DISARMED")
+                # Bbox mentah tetap tampil sebelum start (dashboard monitor-only).
+                dets = self._detect_objects(frame, self.gate_model)
+                counts = self._visualize(frame, dets, None, None, None)
+                self._stream_frame(frame, "DISARMED", counts)
             else:
                 self._set_cam_ok(False)
             if autostart or self.start_requested.is_set():
@@ -1160,7 +1217,8 @@ class VisionOffboardNavigator:
             print(f"MAVLink Forwarder UDP -> {self.config.GCS_IP}:{self.config.GCS_PORT}")
 
     def _mav_reconnect(self):
-        if self._reconnecting or time.time() - self.last_mav_retry < 5.0:
+        if getattr(self, '_reconnecting', False) or \
+                time.time() - getattr(self, 'last_mav_retry', 0.0) < 5.0:
             return
         self.last_mav_retry = time.time()
         self._reconnecting = True
@@ -1168,7 +1226,9 @@ class VisionOffboardNavigator:
 
     def _reconnect_worker(self):
         try:
-            m, label = mav_mod.connect(self.config.SERIAL_PORT, self.config.BAUD_RATE)
+            m, label = mav_mod.connect(
+                self.config.SERIAL_PORT, self.config.BAUD_RATE,
+                source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)))
             if m:
                 with self._mav_write_lock:
                     self.master = m
@@ -1224,10 +1284,14 @@ class VisionOffboardNavigator:
             try: self.cap2.release()
             except Exception: pass
             self.cap2 = None
+        if getattr(self.config, 'SECONDARY_CAMERA_INDEX', None) is None:
+            self.secondary_index = None
+            return  # kamera kedua dimatikan lewat config
         self.cap2, self.secondary_index = cam_mod.open_camera(
             self.config.SECONDARY_CAMERA_INDEX, self.config.FRAME_WIDTH,
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS, exclude=self.camera_index,
-            label="CAM 2")
+            strict=getattr(self.config, 'CAMERA_STRICT', None),
+            label="CAM 2", env_override=False)
         if self.cap2 is None:
             # laptop dengan 1 webcam: cukup sekali peringatan, lalu backoff
             if not getattr(self, '_cap2_warned', False):
@@ -1239,6 +1303,8 @@ class VisionOffboardNavigator:
             self._cap2_backoff = SECONDARY_BACKOFF_S
 
     def _update_secondary(self):
+        if getattr(self.config, 'SECONDARY_CAMERA_INDEX', None) is None:
+            return
         if self.cap2 is None:
             if time.time() - self._cap2_retry > self._cap2_backoff:
                 self._open_secondary()
