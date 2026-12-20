@@ -62,8 +62,9 @@ modules\scripts\run.bat       :: jalankan ASV (Ctrl+C = thrust 0 + disarm)
   bila perlu dipaksa. Tutup QGroundControl / Mission Planner sebelum menjalankan `run.bat`.
 - Izin kamera: Settings > Privacy & security > Camera > izinkan desktop apps.
   Firewall: izinkan Python untuk *Private networks* agar dashboard LAN bisa diakses.
-- `run.bat` default `AUTO_START_NGROK=0` (ngrok dijalankan terpisah, arahkan ke
-  `http://localhost:8765`). Set `set AUTO_START_NGROK=1` bila ingin `run.bat` yang menyalakan.
+- `run.bat` default `AUTO_START_NGROK=1` + `ASV_AUTOSTART=1`: sekali jalan langsung
+  menyalakan ngrok Static Domain ke `http://127.0.0.1:8765` lalu `main.py`.
+  Set `set AUTO_START_NGROK=0` bila ngrok sudah dijalankan terpisah.
 - Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `modules\scripts\run.bat`.
 
 Override tanpa mengubah kode:
@@ -123,7 +124,7 @@ Opsional, untuk membuka dashboard publik (mis. Vercel) tanpa input manual.
    ```bash
    TUNNEL_DOMAIN=aterkia-asv.ngrok-free.app ./modules/scripts/run.sh
    ```
-   `modules/scripts/run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila sudah ada proses `ngrok` berjalan (`pgrep -x ngrok`), auto-start dilewati. Set `AUTO_START_NGROK=0` untuk mematikan auto-start sepenuhnya (default Windows).
+   `modules/scripts/run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila sudah ada proses `ngrok` berjalan (`pgrep -x ngrok`), auto-start dilewati. Set `AUTO_START_NGROK=0` untuk mematikan auto-start sepenuhnya (default Windows = 1).
 5. **Vercel**: bila dashboard publik di-host dari repo ini, set *Root Directory* = `modules/web`.
 
 > **Peringatan:** pada paket gratis ngrok, browser bisa menampilkan halaman interstitial/peringatan

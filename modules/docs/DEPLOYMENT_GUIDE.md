@@ -48,16 +48,17 @@ modules\scripts\setup.bat      :: sekali saja: .venv + dependency + aterkia_rust
 modules\scripts\run.bat
 ```
 
-`run.bat` default `AUTO_START_NGROK=0` (ngrok dijalankan terpisah, arahkan ke
-`http://localhost:8765`). Set `set AUTO_START_NGROK=1` bila ingin `run.bat` yang
-menyalakan ngrok. Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat`.
+`run.bat` default `AUTO_START_NGROK=1` dan `ASV_AUTOSTART=1`: satu perintah
+`modules\scripts\run.bat` (atau `run.bat` di root) menyalakan ngrok Static Domain ke
+`http://127.0.0.1:8765` lalu menjalankan `main.py`. Bila `ngrok.exe` sudah berjalan,
+auto-start dilewati. Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat`.
 
 ## 4. Akses Internet via ngrok Static Domain (Opsional)
 
 1. Sekali saja di NUC: `ngrok config add-authtoken <TOKEN>` (dari terminal, tidak disimpan di repo).
 2. Isi `STATIC_TUNNEL_WS_URL = "wss://<domain-statis-ngrok>"` di bagian atas `<script>` `web/index.html`.
 3. Jalankan dengan `TUNNEL_DOMAIN=<domain-statis-ngrok> ./modules/scripts/run.sh` (Linux) atau
-   `modules\scripts\run.bat` dengan `AUTO_START_NGROK=1` (Windows).
+   `modules\scripts\run.bat` (default `AUTO_START_NGROK=1`, Windows).
 4. Log ngrok: `/tmp/aterkia_ngrok.log` (Linux) atau `%TEMP%\aterkia_ngrok.log` (Windows).
 
 ### Vercel
