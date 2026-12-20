@@ -1,9 +1,9 @@
-"""tests/test_p0_3_staleness.py — frame kamera tua harus stop thrust."""
+"""modules/tests/test_p0_3_staleness.py — frame kamera tua harus stop thrust."""
 import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules.navigator_backend import Staleness
 

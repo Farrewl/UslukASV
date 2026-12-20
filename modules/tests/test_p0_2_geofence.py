@@ -1,8 +1,8 @@
-"""tests/test_p0_2_geofence.py — geofence poligon ENU, gating GPS, hysteresis."""
+"""modules/tests/test_p0_2_geofence.py — geofence poligon ENU, gating GPS, hysteresis."""
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules.navigator_backend import Geofence
 from modules import config as cfg

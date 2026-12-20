@@ -975,8 +975,8 @@ class VisionOffboardNavigator:
         if frame is None:
             return
         try:
-            os.makedirs("captures", exist_ok=True)
-            name = f"captures/{kind}_{int(time.time())}.jpg"
+            os.makedirs(self.config.CAPTURES_DIR, exist_ok=True)
+            name = os.path.join(self.config.CAPTURES_DIR, f"{kind}_{int(time.time())}.jpg")
             cv2.imwrite(name, frame)
             with open(name.replace(".jpg", ".json"), "w") as fp:
                 json.dump(meta, fp)

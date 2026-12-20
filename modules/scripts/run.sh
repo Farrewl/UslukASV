@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Jalankan ASV di Linux (CachyOS/Arch). Python = proses utama; ngrok opsional.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 
 PY=.venv/bin/python3
-LIB=rust/libaterkia_rust.so
+LIB=modules/rust/libaterkia_rust.so
 
 if [ ! -x "$PY" ]; then
-  echo "ERROR: .venv belum ada. Jalankan ./setup.sh dulu." >&2
+  echo "ERROR: .venv belum ada. Jalankan ./modules/scripts/setup.sh dulu." >&2
   exit 1
 fi
 if [ ! -f "$LIB" ]; then
-  echo "ERROR: $LIB tidak ditemukan. Jalankan ./setup.sh dulu." >&2
+  echo "ERROR: $LIB tidak ditemukan. Jalankan ./modules/scripts/setup.sh dulu." >&2
   exit 1
 fi
 
@@ -28,6 +28,8 @@ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export ASV_CV_THREADS="${ASV_CV_THREADS:-2}"
 TUNNEL_DOMAIN="${TUNNEL_DOMAIN:-gracelyn-inbound-uncontagiously.ngrok-free.dev}"
+# Di Linux default 1 (auto-start bila belum ada ngrok jalan); Windows default 0.
+AUTO_START_NGROK="${AUTO_START_NGROK:-1}"
 
 if [ -z "${GEOFENCE_POLYGON_ENU:-}" ] && [ "$ASV_ALLOW_NO_GEOFENCE" = "1" ]; then
   echo "[run] PERINGATAN KERAS: GEOFENCE_POLYGON_ENU kosong; geofence dimatikan (ASV_ALLOW_NO_GEOFENCE=1)." >&2
@@ -66,8 +68,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # --- ngrok static domain (opsional) ---
-if [ -z "$TUNNEL_DOMAIN" ]; then
+if [ "$AUTO_START_NGROK" != "1" ]; then
+  echo "[run] ngrok eksternal aktif (AUTO_START_NGROK=$AUTO_START_NGROK). Pastikan mengarah ke http://localhost:${ASV_WS_PORT}."
+elif [ -z "$TUNNEL_DOMAIN" ]; then
   echo "[WARN] TUNNEL_DOMAIN kosong; dashboard hanya bisa diakses dari LAN (http://<IP-NUC>:8080)."
+elif pgrep -x ngrok >/dev/null 2>&1; then
+  echo "[run] ngrok sudah berjalan, lewati auto-start."
 elif ! command -v ngrok >/dev/null 2>&1; then
   echo "[WARN] TUNNEL_DOMAIN diisi tetapi ngrok belum terpasang; lanjut tanpa tunnel."
 else

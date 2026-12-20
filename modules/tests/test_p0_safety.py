@@ -1,10 +1,10 @@
-"""tests/test_p0_safety.py — pengujian P0 keselamatan & kebenaran."""
+"""modules/tests/test_p0_safety.py — pengujian P0 keselamatan & kebenaran."""
 import math
 import sys
 import os
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules.navigator_backend import VisionOffboardNavigator
 from modules import config as cfg

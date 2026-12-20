@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Setup Linux/NUC: dependency Python + build core Rust. Jalankan sekali.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 
 PY=python3
 command -v "$PY" >/dev/null 2>&1 || {
@@ -29,8 +29,8 @@ python -m pip install -r requirements.txt
 # target-cpu=native: build khusus mesin ini (CachyOS/laptop target). Aman karena
 # *.so hasil build di-gitignore dan selalu dibangun ulang di tiap mesin.
 echo "Build core Rust (release, native)..."
-RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path rust/Cargo.toml
-cp rust/target/release/libaterkia_rust.so rust/
+RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path modules/rust/Cargo.toml
+cp modules/rust/target/release/libaterkia_rust.so modules/rust/
 
 # Akses serial: uucp (Arch/CachyOS) atau dialout (Ubuntu/Debian); kamera: video
 for grp in uucp dialout video; do
@@ -44,6 +44,6 @@ for grp in uucp dialout video; do
 done
 
 echo "Verifikasi ABI Rust..."
-.venv/bin/python cek.py rust
+.venv/bin/python modules/scripts/cek.py rust
 
-echo "SETUP SELESAI. Jalankan: ./run.sh"
+echo "SETUP SELESAI. Jalankan: ./modules/scripts/run.sh"

@@ -8,7 +8,7 @@
 *.mp4  binary
 *.avi  binary
 
-# Semua teks Wajib LF (hindari perang CRLF antar anggota)
+# Semua teks wajib LF (hindari perang CRLF antar anggota)
 * text=auto eol=lf
 *.py  text eol=lf
 *.c   text eol=lf
@@ -19,4 +19,5 @@
 *.csv text eol=lf
 *.json text eol=lf
 *.sh  text eol=lf
+*.bat text eol=crlf
 *.webp binary

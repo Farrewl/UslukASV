@@ -1,36 +1,40 @@
 # ASV Backend
 
-Komputasi kendali (nav math, fuzzy P-gain, PID, mixer, geometri gate/box) dijalankan **Rust** (`rust/src/lib.rs`).
+Komputasi kendali (nav math, fuzzy P-gain, PID, mixer, geometri gate/box) dijalankan **Rust** (`modules/rust/src/lib.rs`).
 Python hanya menjembatani kamera, MAVLink, dan web.
 
 ## Struktur
 
 ```
-main.py                  entry point headless (navigator + web)
-cek.py                   diagnosa kamera / PX4 / deteksi ONNX
+main.py                    entry point headless (navigator + web)
+requirements.txt
 modules/
-  navigator_backend.py   logika misi (state machine)
-  config.py              semua parameter (tuning_params.json untuk nilai runtime)
-  camera.py              cari & buka kamera eksternal lintas platform
-  mavlink.py             deteksi port/baud Pixhawk + heartbeat
-  vision.py              deteksi ONNX via cv2.dnn
-  rust_core.py           ctypes -> libaterkia_rust.so
-  hub.py                 bus in-process untuk dashboard
-  web.py                 WebSocket :8765 + server statis :8080
+  navigator_backend.py     logika misi (state machine)
+  config.py                semua parameter (tuning_params.json untuk nilai runtime)
+  camera.py                kamera: V4L2 (Linux) / DirectShow-MSMF (Windows)
+  mavlink.py               deteksi port/baud Pixhawk + heartbeat (tty / COM*)
+  vision.py                deteksi ONNX via onnxruntime / cv2.dnn
+  rust_core.py             ctypes -> libaterkia_rust.so / aterkia_rust.dll
+  hub.py                   bus in-process untuk dashboard
+  web.py                   WebSocket :8765 + server statis :8080
   tuning_params.json
-web/index.html           dashboard statis
-rust/                    core Rust + libaterkia_rust.so
-models/                  best5.onnx, box_hijau.onnx, blue_box.onnx, red_box.onnx
+  models/                  best5.onnx, box_hijau.onnx, blue_box.onnx, red_box.onnx
+  rust/                    core Rust (src/lib.rs) + libaterkia_rust.so / aterkia_rust.dll
+  web/index.html           dashboard statis
+  deploy/                  asv.service + 99-aterkia-usb.rules
+  docs/                    README.md + DEPLOYMENT_GUIDE.md
+  scripts/                 setup.sh/run.sh (Linux), setup.bat/run.bat (Windows), cek.py
+  tests/                   pytest + test_ws_url.mjs
 ```
 
 ## Pasang & Jalankan (Linux — CachyOS / Arch / Ubuntu)
 
 ```bash
-./setup.sh     # venv + dependency + build Rust native (target-cpu=native)
-./run.sh       # jalankan ASV
+./modules/scripts/setup.sh     # venv + dependency + build Rust native (target-cpu=native)
+./modules/scripts/run.sh       # jalankan ASV
 ```
 
-Repo ini murni Linux (CachyOS / Arch / Ubuntu).
+Satu codebase untuk Linux (CachyOS / Arch / Ubuntu) dan Windows 10/11 NUC.
 
 - `.venv` wajib (menghindari PEP 668 pada Python sistem Arch/CachyOS).
 - Pustaka Rust dibangun dengan `RUSTFLAGS="-C target-cpu=native"` (khusus mesin
@@ -38,6 +42,27 @@ Repo ini murni Linux (CachyOS / Arch / Ubuntu).
 - Grup akses perangkat: `sudo usermod -aG uucp,video $USER` (Arch/CachyOS) atau
   `dialout,video` (Ubuntu/Debian), lalu login ulang.
 - Dashboard: `http://<IP-NUC>:8080` (atau `http://localhost:8080`).
+
+## Pasang & Jalankan (Windows 10/11 NUC x64)
+
+Prasyarat: Python 3.11/3.12 64-bit (centang *Add python.exe to PATH*), **Visual Studio
+Build Tools** dengan workload *Desktop development with C++*, dan Rustup
+(`x86_64-pc-windows-msvc`).
+
+```bat
+modules\scripts\setup.bat     :: sekali saja: .venv + dependency + build aterkia_rust.dll
+modules\scripts\run.bat       :: jalankan ASV (Ctrl+C = thrust 0 + disarm)
+```
+
+- `setup.bat` menyalin `modules\rust\target\release\aterkia_rust.dll` ke `modules\rust\`
+  (DLL di-gitignore, selalu dibangun ulang di tiap mesin).
+- Port serial: `COM*` Pixhawk/PX4/FMU/USB-serial dideteksi otomatis; `ASV_MAVLINK=COM3`
+  bila perlu dipaksa. Tutup QGroundControl / Mission Planner sebelum menjalankan `run.bat`.
+- Izin kamera: Settings > Privacy & security > Camera > izinkan desktop apps.
+  Firewall: izinkan Python untuk *Private networks* agar dashboard LAN bisa diakses.
+- `run.bat` default `AUTO_START_NGROK=0` (ngrok dijalankan terpisah, arahkan ke
+  `http://localhost:8765`). Set `set AUTO_START_NGROK=1` bila ingin `run.bat` yang menyalakan.
+- Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `modules\scripts\run.bat`.
 
 Override tanpa mengubah kode:
 - `ASV_CAMERA=2` pilih index kamera (`/dev/video2` atau `/dev/cam_front`)
@@ -54,7 +79,7 @@ Python satu-satunya yang memegang serial Pixhawk. Packet serial diteruskan dua a
 serial → QGC (`GCS_IP:GCS_PORT`) dan QGC → serial.
 
 ```bash
-GCS_FORWARD=1 GCS_IP=127.0.0.1 GCS_PORT=14550 ./run.sh
+GCS_FORWARD=1 GCS_IP=127.0.0.1 GCS_PORT=14550 ./modules/scripts/run.sh
 ```
 
 Di QGC tambahkan link UDP yang listen di port `14550`. Python akan mengirim telemetri ke port itu;
@@ -65,9 +90,10 @@ Saat program berhenti (`q` / Ctrl+C), thruster dikirim netral `0` sebelum socket
 ## Cek cepat
 
 ```bash
-python3 cek.py kamera   # port kamera + snapshot captures/
-python3 cek.py px4      # port/baud + ATTITUDE/GPS/baterai
-python3 cek.py model    # deteksi + gambar kotak & titik tengah
+python3 modules/scripts/cek.py kamera   # kamera: backend + index
+python3 modules/scripts/cek.py px4      # port/baud tty atau COM*
+python3 modules/scripts/cek.py model    # semua ONNX di modules/models/
+python3 modules/scripts/cek.py rust     # ABI + latensi FFI
 ```
 
 ## Dashboard (Lokal / LAN)
@@ -87,15 +113,16 @@ Opsional, untuk membuka dashboard publik (mis. Vercel) tanpa input manual.
    ngrok config add-authtoken <TOKEN>
    ```
 2. **Pilih domain statis** di dashboard ngrok, mis. `aterkia-asv.ngrok-free.app`.
-3. **Isi `STATIC_TUNNEL_WS_URL`** di bagian atas `<script>` `web/index.html`:
+3. **Isi `STATIC_TUNNEL_WS_URL`** di bagian atas `<script>` `modules/web/index.html`:
    ```js
    const STATIC_TUNNEL_WS_URL = "wss://aterkia-asv.ngrok-free.app";
    ```
 4. **Set `TUNNEL_DOMAIN`** saat menjalankan program:
    ```bash
-   TUNNEL_DOMAIN=aterkia-asv.ngrok-free.app ./run.sh
+   TUNNEL_DOMAIN=aterkia-asv.ngrok-free.app ./modules/scripts/run.sh
    ```
-   `run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila `TUNNEL_DOMAIN` kosong atau `ngrok` belum ada, program tetap jalan dan hanya mencetak `[WARN]`.
+   `modules/scripts/run.sh` menyalakan `ngrok http` ke port WebSocket lokal (`ASV_WS_PORT`, default 8765), log ke `/tmp/aterkia_ngrok.log`, dan mematikan ngrok setelah Python selesai. Bila sudah ada proses `ngrok` berjalan (`pgrep -x ngrok`), auto-start dilewati. Set `AUTO_START_NGROK=0` untuk mematikan auto-start sepenuhnya (default Windows).
+5. **Vercel**: bila dashboard publik di-host dari repo ini, set *Root Directory* = `modules/web`.
 
 > **Peringatan:** pada paket gratis ngrok, browser bisa menampilkan halaman interstitial/peringatan
 > sebelum WebSocket upgrade dari Vercel. Uji dulu koneksi `wss://` dari halaman publik sebelum

@@ -1,28 +1,44 @@
-"""camera.py — buka kamera V4L2 (Linux) dengan latensi rendah.
+"""camera.py — buka kamera latensi rendah (V4L2 di Linux, DirectShow/MSMF di Windows).
 
-Semua pembukaan kamera memakai backend `cv2.CAP_V4L2` eksplisit agar tidak
-membuang waktu probing backend lain. Buffer diset 1 supaya frame yang dibaca
-selalu frame terbaru, bukan antrean basi.
+Di Linux semua pembukaan kamera memakai backend `cv2.CAP_V4L2` eksplisit.
+Di Windows diprioritaskan `cv2.CAP_DSHOW`, fallback `cv2.CAP_MSMF`, lalu
+backend default OpenCV. Buffer diset 1 supaya frame yang dibaca selalu frame
+terbaru, bukan antrean basi.
 """
 import glob
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 import cv2
 
 BUFFER_SIZE = 1
 WARMUP_TIMEOUT_S = 1.8
+_IS_WIN = sys.platform == "win32"
+
+
+def _backends():
+    """Urutan backend OpenCV sesuai OS."""
+    if _IS_WIN:
+        return (cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY)
+    return (cv2.CAP_V4L2,)
+
+
+def backend_name():
+    if _IS_WIN:
+        return "CAP_DSHOW (fallback CAP_MSMF)"
+    return "CAP_V4L2"
 
 
 def _v4l2_ctl(cap, *args):
     """Kunci exposure/white balance lewat v4l2-ctl bila tersedia.
 
-    Diam-diam dilewati bila `v4l2-utils` tidak terpasang (umum di CachyOS
-    minimal) atau path perangkat bukan node V4L2.
+    Diam-diam dilewati di Windows atau bila `v4l2-utils` tidak terpasang
+    (umum di CachyOS minimal).
     """
-    if shutil.which("v4l2-ctl") is None:
+    if _IS_WIN or shutil.which("v4l2-ctl") is None:
         return
     try:
         if isinstance(cap, str) and cap.startswith("/dev/"):
@@ -41,7 +57,7 @@ def _v4l2_ctl(cap, *args):
 
 
 def _apply_v4l2_locks(cap, device, lock_exposure=False, lock_wb=False):
-    if not (lock_exposure or lock_wb):
+    if _IS_WIN or not (lock_exposure or lock_wb):
         return
     if lock_exposure:
         # mode 1 = manual, nilai absolut 0..~2000 tergantung sensor
@@ -56,13 +72,14 @@ def _candidate_indexes(preferred, exclude=None):
         preferred = int(preferred)
     if isinstance(preferred, int):
         indexes.append(preferred)
-    for dev in sorted(glob.glob("/dev/video*")):
-        try:
-            idx = int(dev.replace("/dev/video", ""))
-        except ValueError:
-            continue
-        if idx not in indexes:
-            indexes.append(idx)
+    if not _IS_WIN:
+        for dev in sorted(glob.glob("/dev/video*")):
+            try:
+                idx = int(dev.replace("/dev/video", ""))
+            except ValueError:
+                continue
+            if idx not in indexes:
+                indexes.append(idx)
     for idx in range(0, 8):
         if idx not in indexes:
             indexes.append(idx)
@@ -72,7 +89,11 @@ def _candidate_indexes(preferred, exclude=None):
 
 
 def _configure(cap):
-    """Latensi rendah: buffer 1 lebih dulu, baru format res/ FPS."""
+    """Latensi rendah: buffer 1 lebih dulu, baru format res/FPS.
+
+    Sebagian driver (mis. DirectShow/MSMF) menolak CAP_PROP_BUFFERSIZE;
+    kegagalan diabaikan agar kamera tetap terbuka.
+    """
     try:
         cap.set(cv2.CAP_PROP_BUFFERSIZE, BUFFER_SIZE)
     except Exception:
@@ -100,10 +121,16 @@ def _try_warmup(cap, fourcc=None):
 def _configure_and_warmup(cap, width, height, fps):
     _configure(cap)
     if width and height:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
+        try:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
+        except Exception:
+            pass
     if fps:
-        cap.set(cv2.CAP_PROP_FPS, float(fps))
+        try:
+            cap.set(cv2.CAP_PROP_FPS, float(fps))
+        except Exception:
+            pass
 
     # MJPG dulu (bandwidth USB lebih kecil), fallback aman ke format asli/YUYV.
     ok, frame = _try_warmup(cap, "MJPG")
@@ -113,16 +140,22 @@ def _configure_and_warmup(cap, width, height, fps):
 
 
 def _open_device(device, width, height, fps):
-    """Buka satu kamera V4L2 dan pastikan benar-benar mengirim frame."""
-    cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
-    if not cap.isOpened():
+    """Buka satu kamera dengan backend sesuai OS dan pastikan mengirim frame."""
+    for backend in _backends():
+        cap = None
+        try:
+            cap = cv2.VideoCapture(device, backend)
+        except Exception:
+            cap = None
+        if cap is None or not cap.isOpened():
+            if cap is not None:
+                cap.release()
+            continue
+        ok, frame = _configure_and_warmup(cap, width, height, fps)
+        if ok:
+            return cap, frame
         cap.release()
-        return None, None
-    ok, frame = _configure_and_warmup(cap, width, height, fps)
-    if not ok:
-        cap.release()
-        return None, None
-    return cap, frame
+    return None, None
 
 
 def _open_path(path, width, height, fps):
@@ -141,13 +174,16 @@ def open_camera(preferred=0, width=None, height=None, fps=None, exclude=None,
     if env is not None and env.strip() != "":
         preferred = int(env) if env.strip().isdigit() else env.strip()
 
-    # path symlink udev (/dev/cam_front, /dev/asv_cam0, ...) dicoba langsung
+    # path symlink udev (/dev/cam_front, /dev/asv_cam0, ...) dicoba langsung (Linux)
     if isinstance(preferred, str) and not preferred.isdigit():
-        cap, dev = _open_path(preferred, width, height, fps)
-        if cap is not None:
-            _apply_v4l2_locks(cap, dev, lock_exposure, lock_wb)
-            return cap, dev
-        print(f"PERINGATAN: path kamera {preferred} gagal, cari index numerik.")
+        if _IS_WIN:
+            print(f"PERINGATAN: path kamera {preferred} diabaikan di Windows; pakai indeks numerik.")
+        else:
+            cap, dev = _open_path(preferred, width, height, fps)
+            if cap is not None:
+                _apply_v4l2_locks(cap, dev, lock_exposure, lock_wb)
+                return cap, dev
+            print(f"PERINGATAN: path kamera {preferred} gagal, cari index numerik.")
 
     for idx in _candidate_indexes(preferred, exclude):
         cap, frame = _open_device(int(idx), width, height, fps)

@@ -76,19 +76,19 @@ def _as_rows(out):
 class OnnxYOLO:
     def __init__(self, model_path):
         self.path = model_path
-        # ganti ekstensi .pt ke .onnx di models/ jika path menunjuk ke weight lama
+        # ganti ekstensi .pt ke .onnx di modules/models/ jika path menunjuk ke weight lama
         p = model_path
         if p.endswith(".pt"):
             base = os.path.basename(p).replace(".pt", ".onnx")
-            cand = os.path.join(os.path.dirname(__file__), "..", "models", base)
+            cand = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", base)
             if os.path.exists(cand):
                 p = cand
         if not os.path.exists(p):
-            # fallback cari di models/
+            # fallback cari di modules/models/
             name = os.path.basename(p)
             for alt in ("best5.onnx", "box_hijau.onnx", "blue_box.onnx", "red_box.onnx"):
                 if alt in name or name.split(".")[0] in alt:
-                    cand = os.path.join(os.path.dirname(__file__), "..", "models", alt)
+                    cand = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", alt)
                     if os.path.exists(cand):
                         p = cand
                         break

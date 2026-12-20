@@ -1,10 +1,10 @@
-"""tests/test_p0_6_start.py — state machine start/fault, tanpa auto-arm."""
+"""modules/tests/test_p0_6_start.py — state machine start/fault, tanpa auto-arm."""
 import os
 import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules import config as cfg
 from modules.navigator_backend import VisionOffboardNavigator, Geofence, Staleness
@@ -141,8 +141,8 @@ def test_fault_on_heartbeat_loss_no_auto_rearm(monkeypatch):
 
 
 def test_service_file_no_home_expansion():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, 'deploy', 'asv.service')) as f:
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, 'modules', 'deploy', 'asv.service')) as f:
         content = f.read()
     assert '%h' not in content
     assert 'Restart=on-failure' in content

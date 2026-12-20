@@ -2,8 +2,16 @@
 
 Logika misi ada di modules/navigator_backend.py (basis asv_backend).
 Semua komputasi (nav math, fuzzy P-gain, PID, mixer, geometri gate/box)
-dijalankan oleh core Rust di rust/.
+dijalankan oleh core Rust di modules/rust/.
 """
+import os
+
+# Batasi thread BLAS/OpenMP/OpenCV sebelum modul berat (numpy/opencv) diimpor,
+# supaya thread kontrol 30 Hz tidak kelaparan CPU di NUC/laptop kecil.
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("ASV_CV_THREADS", "2")
+
 import asyncio
 import signal
 import sys
@@ -11,7 +19,6 @@ import threading
 
 from modules import web
 from modules.navigator_backend import NavigatorThread
-
 
 def main():
     worker = NavigatorThread()
@@ -49,7 +56,6 @@ def main():
         print("Runtime berhenti.")
 
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

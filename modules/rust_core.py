@@ -1,21 +1,27 @@
-"""rust_core.py — satu-satunya lapisan hitung. Semua matematika ada di rust/.
+"""rust_core.py — satu-satunya lapisan hitung. Semua matematika ada di modules/rust/.
 
 Python tidak menduplikasi rumus apa pun: nav, fuzzy P-gain, PID, EKF, mixer,
 dan geometri gate/box semuanya dieksekusi fungsi Rust di dalam
-rust/libaterkia_rust.so (lihat rust/src/lib.rs).
+modules/rust/libaterkia_rust.so (Linux) atau modules/rust/aterkia_rust.dll
+(Windows). Lihat modules/rust/src/lib.rs.
 
-Build: ./setup.sh  (atau: cargo build --release --manifest-path rust/Cargo.toml)
+Build Linux  : ./modules/scripts/setup.sh
+Build Windows: modules\\scripts\\setup.bat
 """
 import ctypes
 import os
+import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
-# Linux-only: satu nama pustaka, dicari di rust/ lalu rust/target/release/.
-_CANDIDATES = ("libaterkia_rust.so",)
+# Nama pustaka per platform, dicari di modules/rust/ lalu target/release/.
+if sys.platform == "win32":
+    _CANDIDATES = ("aterkia_rust.dll",)
+else:
+    _CANDIDATES = ("libaterkia_rust.so",)
 _SEARCH_DIRS = (
-    os.path.join(_ROOT, "rust"),
-    os.path.join(_ROOT, "rust", "target", "release"),
+    os.path.join(_HERE, "rust"),
+    os.path.join(_HERE, "rust", "target", "release"),
     _HERE,
 )
 
@@ -40,11 +46,20 @@ for _name in _CANDIDATES:
         break
 
 AVAILABLE = lib is not None
-_BUILD_HINT = (
-    "core Rust belum di-build. Jalankan ./setup.sh\n"
-    "atau manual: RUSTFLAGS=\"-C target-cpu=native\" cargo build --release "
-    "--manifest-path rust/Cargo.toml && cp rust/target/release/libaterkia_rust.so rust/"
-)
+if sys.platform == "win32":
+    _BUILD_HINT = (
+        "core Rust belum di-build. Jalankan modules\\scripts\\setup.bat\n"
+        "atau manual: set \"RUSTFLAGS=-C target-cpu=native\" && "
+        "cargo build --release --manifest-path modules\\rust\\Cargo.toml && "
+        "copy /y modules\\rust\\target\\release\\aterkia_rust.dll modules\\rust\\"
+    )
+else:
+    _BUILD_HINT = (
+        "core Rust belum di-build. Jalankan ./modules/scripts/setup.sh\n"
+        "atau manual: RUSTFLAGS=\"-C target-cpu=native\" cargo build --release "
+        "--manifest-path modules/rust/Cargo.toml && "
+        "cp modules/rust/target/release/libaterkia_rust.so modules/rust/"
+    )
 
 def _need():
     if lib is None:

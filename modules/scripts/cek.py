@@ -2,8 +2,19 @@
 
 Semua logika diambil dari modules/ agar tidak ada duplikasi pembuka
 kamera, pemindai port serial, atau parser model.
+Dijalankan dari direktori kerja mana pun:
+    .venv/bin/python modules/scripts/cek.py rust            (Linux)
+    .venv\\Scripts\\python.exe modules\\scripts\\cek.py rust   (Windows)
 """
 import sys
+from pathlib import Path
+
+# Root repo = dua level di atas modules/scripts/ agar `import modules...` jalan
+# walau dipanggil langsung dari direktori kerja lain.
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 import time
 
 from modules import rust_core as rc
@@ -11,6 +22,9 @@ from modules import camera as cam_mod
 from modules import mavlink as mav_mod
 from modules import config as cfg
 
+_IS_WIN = sys.platform == "win32"
+_SETUP = "modules\\scripts\\setup.bat" if _IS_WIN else "./modules/scripts/setup.sh"
+_LIB = "aterkia_rust.dll" if _IS_WIN else "libaterkia_rust.so"
 
 def _bench(label, fn, repeat=20000):
     # pemanasan agar cache/JIT ctypes stabil sebelum diukur
@@ -24,10 +38,9 @@ def _bench(label, fn, repeat=20000):
     print(f"    {label:<22} {per_us:7.3f} us/op  ({repeat} iter)")
     return per_us
 
-
 def cmd_rust():
     if not rc.AVAILABLE:
-        print("FAIL: pustaka Rust tidak ditemukan di rust/. Jalankan ./setup.sh")
+        print(f"FAIL: pustaka Rust ({_LIB}) tidak ditemukan di modules/rust/. Jalankan {_SETUP}")
         return 1
     try:
         ang = rc.normalize_angle(3.141592653589793)
@@ -47,16 +60,19 @@ def cmd_rust():
     _bench("gv_yaw_correction", lambda: rc.yaw_correction(100.0, 320.0, 3.0, 350.0))
     return 0
 
-
 def cmd_kamera():
+    print(f"Backend kamera: {cam_mod.backend_name()}")
     cap, index = cam_mod.open_camera(cfg.Config().CAMERA_INDEX)
     if not cap:
         print("FAIL: tidak ada kamera yang mengirim frame")
+        if _IS_WIN:
+            print("HINT: izinkan Python di Settings > Privacy > Camera, atau set ASV_CAMERA=0/1")
+        else:
+            print("HINT: cek izin grup video dan set ASV_CAMERA=0/1 atau /dev/cam_front")
         return 1
     print(f"OK: kamera index {index}")
     cap.release()
     return 0
-
 
 def cmd_px4():
     try:
@@ -65,12 +81,14 @@ def cmd_px4():
         print(f"FAIL: {e}")
         return 1
     if not devs:
-        print("FAIL: tidak ada port Pixhawk terdeteksi")
+        if _IS_WIN:
+            print("FAIL: tidak ada port COM* Pixhawk terdeteksi (cek kabel USB & driver)")
+        else:
+            print("FAIL: tidak ada port Pixhawk terdeteksi (/dev/serial/by-id atau /dev/ttyACM*)")
         return 1
     for dev in devs:
         print(f"OK: {dev}")
     return 0
-
 
 def cmd_model():
     from modules.vision import OnnxYOLO
@@ -84,13 +102,12 @@ def cmd_model():
     print(f"OK: {c.MODEL_PATH}")
     return 0
 
-
 CMDS = {"rust": cmd_rust, "kamera": cmd_kamera, "px4": cmd_px4, "model": cmd_model}
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     fn = CMDS.get(cmd)
     if not fn:
-        print("Pakai: python cek.py [rust|kamera|px4|model]")
+        print("Pakai: python modules/scripts/cek.py [rust|kamera|px4|model]")
         sys.exit(2)
     sys.exit(fn())

@@ -1,4 +1,4 @@
-// Uji fungsi murni dashboard tanpa browser: node tests/test_ws_url.mjs
+// Uji fungsi murni dashboard tanpa browser: node modules/tests/test_ws_url.mjs
 // Mode: lokal/LAN langsung; host publik memakai STATIC_TUNNEL_WS_URL (ngrok).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

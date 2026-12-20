@@ -1,4 +1,4 @@
-"""tests/test_audit_dryrun.py — pengujian otomatis tanpa hardware air.
+"""modules/tests/test_audit_dryrun.py — pengujian otomatis tanpa hardware air.
 
 Menguji: keselamatan FFI Rust, queue in-process hub, watchdog stale-link.
 Tidak membutuhkan kamera, Pixhawk, atau jaringan.
@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules import config as cfg
 from modules import hub

@@ -1,8 +1,8 @@
-"""tests/test_p0_4_mirror.py — CAMERA_MIRROR harus dibaca dari tuning_params."""
+"""modules/tests/test_p0_4_mirror.py — CAMERA_MIRROR harus dibaca dari tuning_params."""
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules import config as cfg
 from modules import rust_core as rc

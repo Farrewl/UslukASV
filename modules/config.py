@@ -1,9 +1,9 @@
 import os, json
 cur_dir = os.path.dirname(os.path.abspath(__file__))
 root_dir = os.path.dirname(cur_dir)
-TUNING_FILE = cur_dir + "/tuning_params.json"
-MODELS_DIR = root_dir + "/models/"
-CAPTURES_DIR = root_dir + "/captures/"
+TUNING_FILE = os.path.join(cur_dir, "tuning_params.json")
+MODELS_DIR = os.path.join(cur_dir, "models") + os.sep
+CAPTURES_DIR = os.path.join(root_dir, "captures") + os.sep
 
 class Config:
     def __init__(self):

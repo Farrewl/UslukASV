@@ -1,7 +1,7 @@
 """Repro bug streaming WS: klien tersambung lalu putus / pesan hilang.
 
 Jalankan tanpa hardware:
-    python tests/repro_ws_stream.py
+    python modules/tests/repro_ws_stream.py
 Exit 0 = sehat (koneksi bertahan, pesan mengalir). Exit 1 = bug terlihat.
 """
 import asyncio
@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
 from modules import hub, web  # noqa: E402

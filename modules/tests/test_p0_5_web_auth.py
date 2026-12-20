@@ -1,8 +1,8 @@
-"""tests/test_p0_5_web_auth.py — auth & rate-limit command WS."""
+"""modules/tests/test_p0_5_web_auth.py — auth & rate-limit command WS."""
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from modules import web
 

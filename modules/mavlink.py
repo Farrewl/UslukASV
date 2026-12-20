@@ -1,7 +1,8 @@
-"""mavlink.py — deteksi port & koneksi PX4 Pixhawk (6C) di Linux."""
+"""mavlink.py — deteksi port & koneksi PX4 Pixhawk (6C) di Linux/Windows."""
 import glob
 import os
 import socket
+import sys
 import threading
 import time
 
@@ -12,44 +13,79 @@ try:
 except ImportError:
     _list_ports = None
 
+_IS_WIN = sys.platform == "win32"
+
 HINTS = ("px4", "pixhawk", "auterion", "holybro", "cube", "ardupilot")
+# Windows: deskripsi/VID-PID driver USB-serial umum untuk flight controller
+WIN_HINTS = HINTS + ("fmuv", "stm", "usb serial", "usb-serial", "ftdi", "cp210", "ch340")
 SKIP = ("/dev/ttyS", "/dev/ttyAMA", "/dev/pts")
 BAUDS = (115200, 57600, 921600, 460800)
 
 
-def list_candidates(preferred=None):
-    """Port serial Linux yang mungkin dipakai flight controller (USB/telemetry).
+def _windows_candidates(found):
+    """Pindai port COM* via pyserial; Pixhawk/FMU/USB-serial diprioritaskan."""
+    out = []
+    if _list_ports is None:
+        return out
+    scored = []
+    for p in _list_ports.comports():
+        dev = getattr(p, "device", "") or ""
+        if not dev or dev in found or dev in out:
+            continue
+        product = getattr(p, "product", "") or ""
+        desc = f"{p.description or ''} {p.manufacturer or ''} {p.hwid or ''} {product}".lower()
+        score = 0
+        if any(h in desc for h in WIN_HINTS):
+            score += 2
+        if dev.upper().startswith("COM"):
+            score += 1
+        scored.append((score, dev))
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    for _, dev in scored:
+        out.append(dev)
+    return out
 
-    Prioritas: /dev/serial/by-id/* (stabil antar-reboot), lalu ttyACM*/ttyUSB*
-    yang dikenal Pixhawk, lalu hasil enumerasi pyserial sebagai pelengkap.
+
+def list_candidates(preferred=None):
+    """Port serial yang mungkin dipakai flight controller (USB/telemetry).
+
+    Linux  : /dev/serial/by-id/* (stabil antar-reboot), lalu ttyACM*/ttyUSB*,
+             lalu hasil enumerasi pyserial sebagai pelengkap.
+    Windows: pyserial comports() -> COM* dengan deskripsi Pixhawk/PX4/FMU/
+             USB-serial lebih dulu, sisanya menyusul.
     """
     found = []
     if preferred and preferred != "auto":
         found.append(preferred)
 
-    # 1) by-id: nama stabil, tidak berubah saat kabel dicabut-pasang
-    for dev in sorted(glob.glob("/dev/serial/by-id/*")):
-        if dev not in found:
-            found.append(dev)
+    if _IS_WIN:
+        for dev in _windows_candidates(found):
+            if dev not in found:
+                found.append(dev)
+    else:
+        # 1) by-id: nama stabil, tidak berubah saat kabel dicabut-pasang
+        for dev in sorted(glob.glob("/dev/serial/by-id/*")):
+            if dev not in found:
+                found.append(dev)
 
-    # 2) node CDC-ACM (Pixhawk USB) dan USB-serial (telemetry radio)
-    for dev in sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/ttyUSB*")):
-        if dev not in found:
-            found.append(dev)
+        # 2) node CDC-ACM (Pixhawk USB) dan USB-serial (telemetry radio)
+        for dev in sorted(glob.glob("/dev/ttyACM*")) + sorted(glob.glob("/dev/ttyUSB*")):
+            if dev not in found:
+                found.append(dev)
 
-    # 3) pelengkap: deskripsi perangkat dari pyserial, perangkat berbobot dulu
-    if _list_ports is not None:
-        scored = []
-        for p in _list_ports.comports():
-            dev = p.device
-            if dev.startswith(SKIP) or dev in found:
-                continue
-            desc = f"{p.description} {p.manufacturer} {p.hwid}".lower()
-            score = 1 if any(h in desc for h in HINTS) else 0
-            scored.append((score, dev))
-        scored.sort(key=lambda t: t[0], reverse=True)
-        for _, dev in scored:
-            found.append(dev)
+        # 3) pelengkap: deskripsi perangkat dari pyserial, perangkat berbobot dulu
+        if _list_ports is not None:
+            scored = []
+            for p in _list_ports.comports():
+                dev = p.device
+                if dev.startswith(SKIP) or dev in found:
+                    continue
+                desc = f"{p.description} {p.manufacturer} {p.hwid}".lower()
+                score = 1 if any(h in desc for h in HINTS) else 0
+                scored.append((score, dev))
+            scored.sort(key=lambda t: t[0], reverse=True)
+            for _, dev in scored:
+                found.append(dev)
 
     env = os.environ.get("ASV_MAVLINK")
     if env and env not in found:
@@ -68,9 +104,13 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
             try:
                 master = mavutil.mavlink_connection(port, baud=rate, source_system=source_system)
             except PermissionError:
-                err = (f"{port}@{rate}: izin ditolak. Tambahkan user ke grup serial Linux: "
-                       f"sudo usermod -aG uucp $USER (Arch/CachyOS) atau "
-                       f"sudo usermod -aG dialout $USER (Ubuntu/Debian), lalu login ulang.")
+                if _IS_WIN:
+                    err = (f"{port}@{rate}: port COM* sedang dipakai aplikasi lain. "
+                           f"Tutup QGroundControl / Mission Planner / agen serial lain, lalu coba lagi.")
+                else:
+                    err = (f"{port}@{rate}: izin ditolak. Tambahkan user ke grup serial Linux: "
+                           f"sudo usermod -aG uucp $USER (Arch/CachyOS) atau "
+                           f"sudo usermod -aG dialout $USER (Ubuntu/Debian), lalu login ulang.")
                 print(f"PERINGATAN: {err}")
                 continue
             except Exception as e:

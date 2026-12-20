@@ -6,10 +6,12 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 
-# Rust build artifacts & local binaries (dibangun ulang oleh setup.sh)
+# Rust build artifacts & local binaries (dibangun ulang oleh setup.sh / setup.bat)
+modules/rust/target/
 rust/target/
 **/*.rs.bk
 *.so
+*.dll
 
 # Runtime output & data lapangan
 captures/
