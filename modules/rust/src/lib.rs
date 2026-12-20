@@ -249,10 +249,11 @@ mod tests {
         unsafe { cf_ekf_init(&mut e as *mut cf_ekf_t, e.q_heading, e.r_meas, e.heading) };
         unsafe { cf_ekf_update(&mut e as *mut cf_ekf_t, 0.05) };
         unsafe { cf_ekf_update(&mut e as *mut cf_ekf_t, 0.05) };
-        let sym_err = (e.p01 - e.p01).abs();
-        assert!(sym_err < 1e-12); // p01 simetris otomatis ([[p00,p01],[p01,p11]])
+        // P = [[p00, p01], [p01, p11]]; pastikan finite, diagonal >= 0, dan PSD.
+        assert!(e.p00.is_finite() && e.p01.is_finite() && e.p11.is_finite());
+        assert!(e.p00 >= -1e-9 && e.p11 >= -1e-9);
         let det = e.p00 * e.p11 - e.p01 * e.p01;
-        assert!(det >= -1e-9 && e.p00.is_finite() && e.p11.is_finite());
+        assert!(det >= -1e-9);
     }
 
     #[test]

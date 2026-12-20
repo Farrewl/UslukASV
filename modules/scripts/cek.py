@@ -90,16 +90,27 @@ def cmd_px4():
         print(f"OK: {dev}")
     return 0
 
-def cmd_model():
+def cmd_model(extra=()):
     from modules.vision import OnnxYOLO
 
     c = cfg.Config()
     try:
-        OnnxYOLO(c.MODEL_PATH)
+        m = OnnxYOLO(c.MODEL_PATH, clahe=getattr(c, 'VISION_CLAHE', True))
     except Exception as e:
         print(f"FAIL: {e}")
         return 1
-    print(f"OK: {c.MODEL_PATH}")
+    print(f"OK: {c.MODEL_PATH} (runtime={m.runtime}, clahe={m.clahe_enabled})")
+    if "--compare-clahe" in tuple(extra):
+        import numpy as np
+        frame = np.full((360, 640, 3), 96, np.uint8)
+        for flag in (False, True):
+            mm = OnnxYOLO(c.MODEL_PATH, clahe=flag)
+            t0 = time.perf_counter()
+            res = mm(frame, imgsz=c.YOLO_INFERENCE_SIZE, conf=c.YOLO_CONF)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            n = sum(len(r.boxes) for r in res)
+            print(f"    clahe={flag}: raw_shape={mm.last_raw_shape} "
+                  f"raw_max_conf={mm.last_raw_max_conf:.4f} det_lolos={n} ({dt_ms:.1f} ms)")
     return 0
 
 CMDS = {"rust": cmd_rust, "kamera": cmd_kamera, "px4": cmd_px4, "model": cmd_model}
@@ -108,6 +119,6 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     fn = CMDS.get(cmd)
     if not fn:
-        print("Pakai: python modules/scripts/cek.py [rust|kamera|px4|model]")
+        print("Pakai: python modules/scripts/cek.py [rust|kamera|px4|model] [--compare-clahe]")
         sys.exit(2)
-    sys.exit(fn())
+    sys.exit(fn(sys.argv[2:]) if cmd == "model" else fn())

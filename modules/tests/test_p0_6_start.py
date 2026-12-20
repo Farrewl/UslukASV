@@ -6,8 +6,17 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+import pytest
+
 from modules import config as cfg
 from modules.navigator_backend import VisionOffboardNavigator, Geofence, Staleness
+
+
+@pytest.fixture(autouse=True)
+def _no_real_serial(monkeypatch):
+    """Tes tidak boleh membuka serial Pixhawk asli (auto-reconnect bisa nyangkut hardware)."""
+    from modules import navigator_backend as nb
+    monkeypatch.setattr(nb.mav_mod, "connect", lambda *a, **k: (None, "mock: tidak ada serial"))
 
 
 class _FakeMav:

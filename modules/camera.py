@@ -66,8 +66,83 @@ def _apply_v4l2_locks(cap, device, lock_exposure=False, lock_wb=False):
         _v4l2_ctl(device, "-c", "white_balance_automatic=0")
 
 
+def _realpath(path):
+    try:
+        return os.path.realpath(str(path))
+    except Exception:
+        return None
+
+
+def _exclude_sets(exclude):
+    """Target yang harus dilewati: set index numerik + set realpath (V4L2 symlink)."""
+    idxs, paths = set(), set()
+    if exclude is None:
+        return idxs, paths
+    if isinstance(exclude, str) and exclude.isdigit():
+        exclude = int(exclude)
+    if isinstance(exclude, int):
+        idxs.add(exclude)
+        if not _IS_WIN:
+            rp = _realpath(f"/dev/video{exclude}")
+            if rp:
+                paths.add(rp)
+    else:
+        rp = _realpath(exclude)
+        if rp:
+            paths.add(rp)
+    return idxs, paths
+
+
+def list_devices():
+    """Daftar node kamera Linux + symlink /dev/v4l/by-id (untuk log/diagnosa)."""
+    if _IS_WIN:
+        return []
+    by_id = {}
+    try:
+        for name in sorted(os.listdir("/dev/v4l/by-id")):
+            p = os.path.join("/dev/v4l/by-id", name)
+            rp = _realpath(p)
+            if rp:
+                by_id[rp] = p
+    except OSError:
+        pass
+    out = []
+    for dev in sorted(glob.glob("/dev/video*")):
+        out.append((dev, by_id.get(_realpath(dev))))
+    return out
+
+
+_logged_devices = False
+
+def _log_devices_once():
+    global _logged_devices
+    if _logged_devices:
+        return
+    _logged_devices = True
+    if _IS_WIN:
+        return
+    devs = list_devices()
+    if not devs:
+        print("[kamera] tidak ada /dev/video* terdeteksi")
+        return
+    txt = ", ".join(d + (f" -> {b}" if b else "") for d, b in devs)
+    print(f"[kamera] device terdeteksi: {txt}")
+
+
+def _strict_mode(strict, preferred):
+    """Mode ketat: jangan fallback diam-diam ke index 0."""
+    if strict is not None:
+        return bool(strict)
+    if os.environ.get("ASV_CAMERA_STRICT", "0").lower() in ("1", "true", "yes"):
+        return True
+    if isinstance(preferred, str) and not preferred.isdigit():
+        return True
+    return bool((os.environ.get("ASV_CAMERA") or "").strip())
+
+
 def _candidate_indexes(preferred, exclude=None):
     indexes = []
+    excl_idx, excl_paths = _exclude_sets(exclude)
     if isinstance(preferred, str) and preferred.isdigit():
         preferred = int(preferred)
     if isinstance(preferred, int):
@@ -83,8 +158,10 @@ def _candidate_indexes(preferred, exclude=None):
     for idx in range(0, 8):
         if idx not in indexes:
             indexes.append(idx)
-    if exclude is not None:
-        indexes = [i for i in indexes if i != int(exclude)]
+    indexes = [i for i in indexes if i not in excl_idx]
+    if not _IS_WIN and excl_paths:
+        indexes = [i for i in indexes
+                   if _realpath(f"/dev/video{i}") not in excl_paths]
     return indexes
 
 
@@ -163,35 +240,66 @@ def _open_path(path, width, height, fps):
     cap, frame = _open_device(path, width, height, fps)
     if cap is None:
         return None, None
-    print(f"Kamera eksternal terbuka: {path} ({frame.shape[1]}x{frame.shape[0]})")
     return cap, path
 
 
 def open_camera(preferred=0, width=None, height=None, fps=None, exclude=None,
-                lock_exposure=False, lock_wb=False):
-    """Return (cap, index) kamera yang benar-benar mengirim frame, else (None, None)."""
+                lock_exposure=False, lock_wb=False, strict=None, label="Kamera"):
+    """Return (cap, index|path) kamera yang benar-benar mengirim frame.
+
+    Mode ketat (strict/asv_camera_strict/path/ASV_CAMERA) tidak pernah
+    fallback diam-diam ke index lain; target yang disetel dicoba ulang oleh
+    pemanggil (backoff) sampai perangkat tersedia.
+    """
     env = os.environ.get("ASV_CAMERA")
     if env is not None and env.strip() != "":
         preferred = int(env) if env.strip().isdigit() else env.strip()
 
-    # path symlink udev (/dev/cam_front, /dev/asv_cam0, ...) dicoba langsung (Linux)
+    strict = _strict_mode(strict, preferred)
+    _log_devices_once()
+    excl_idx, excl_paths = _exclude_sets(exclude)
+
+    # path permanen udev (/dev/v4l/by-id/..., /dev/cam_front, ...)
     if isinstance(preferred, str) and not preferred.isdigit():
         if _IS_WIN:
             print(f"PERINGATAN: path kamera {preferred} diabaikan di Windows; pakai indeks numerik.")
+        elif _realpath(preferred) in excl_paths:
+            print(f"PERINGATAN: {label} {preferred} sama dengan kamera yang sudah dipakai.")
+            return None, None
         else:
             cap, dev = _open_path(preferred, width, height, fps)
             if cap is not None:
                 _apply_v4l2_locks(cap, dev, lock_exposure, lock_wb)
+                print(f"{label} terbuka: {dev}")
                 return cap, dev
-            print(f"PERINGATAN: path kamera {preferred} gagal, cari index numerik.")
+            print(f"ERROR: {label} path {preferred} gagal dibuka/dibaca "
+                  f"({'mode ketat: tidak fallback ke index lain' if strict else 'coba index numerik'}).")
+        if strict:
+            return None, None
 
-    for idx in _candidate_indexes(preferred, exclude):
+    if strict and isinstance(preferred, int):
+        if preferred in excl_idx:
+            print(f"PERINGATAN: {label} index {preferred} sama dengan kamera yang sudah dipakai.")
+            return None, None
+        if not _IS_WIN and _realpath(f"/dev/video{preferred}") in excl_paths:
+            print(f"PERINGATAN: {label} index {preferred} menunjuk device yang sama (realpath).")
+            return None, None
+        candidates = [preferred]
+    else:
+        candidates = _candidate_indexes(preferred, exclude)
+
+    for idx in candidates:
+        if int(idx) in excl_idx:
+            continue
+        if not _IS_WIN and _realpath(f"/dev/video{idx}") in excl_paths:
+            continue
         cap, frame = _open_device(int(idx), width, height, fps)
         if cap is None:
             continue
         _apply_v4l2_locks(cap, int(idx), lock_exposure, lock_wb)
-        print(f"Kamera eksternal terbuka: index {idx} ({frame.shape[1]}x{frame.shape[0]})")
+        print(f"{label} terbuka: index {idx} ({frame.shape[1]}x{frame.shape[0]})")
         return cap, idx
 
-    print("PERINGATAN: tidak ada kamera yang mengirim frame.")
+    print(f"PERINGATAN: {label} tidak menemukan kamera yang mengirim frame"
+          + (" (target eksplisit gagal; tidak fallback)." if strict else "."))
     return None, None

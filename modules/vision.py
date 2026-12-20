@@ -74,7 +74,7 @@ def _as_rows(out):
 
 
 class OnnxYOLO:
-    def __init__(self, model_path):
+    def __init__(self, model_path, clahe=True):
         self.path = model_path
         # ganti ekstensi .pt ke .onnx di modules/models/ jika path menunjuk ke weight lama
         p = model_path
@@ -93,8 +93,12 @@ class OnnxYOLO:
                         p = cand
                         break
         self.path_resolved = p
-        # CLAHE dibuat sekali; diterapkan setelah resize agar hemat CPU
-        self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        # CLAHE dibuat sekali; diterapkan setelah resize agar hemat CPU.
+        # Toggle: vision_filter.clahe di tuning JSON atau env ASV_CLAHE=0/1.
+        self.clahe_enabled = bool(clahe)
+        self.clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+        self.last_raw_max_conf = 0.0
+        self.last_raw_shape = None
         self.runtime = "opencv"
         self.session = None
         self.input_name = None
@@ -129,7 +133,8 @@ class OnnxYOLO:
         fh, fw = frame.shape[:2]
         size = int(imgsz or 256)
         lb, ratio, (pad_x, pad_y) = _letterbox(frame, (size, size))
-        lb = self._enhance(lb)
+        if self.clahe_enabled:
+            lb = self._enhance(lb)
         blob = cv2.dnn.blobFromImage(lb, 1.0 / 255.0, (lb.shape[1], lb.shape[0]), swapRB=True, crop=False)
         if self.session is not None:
             out = self.session.run(None, {self.input_name: blob})[0]
@@ -137,12 +142,14 @@ class OnnxYOLO:
             self.net.setInput(blob)
             out = self.net.forward()
 
+        self.last_raw_shape = tuple(np.asarray(out).shape)
         arr = _as_rows(out)
         if arr is None:
             return [_Result([])]
 
         boxes = arr[:, :4]
         scores_all = arr[:, 4:]
+        self.last_raw_max_conf = float(np.max(scores_all)) if scores_all.size else 0.0
         if scores_all.shape[1] == 1:
             cls_ids = np.zeros(len(arr), dtype=int)
             confs = scores_all[:, 0]

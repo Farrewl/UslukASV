@@ -9,7 +9,7 @@
     --bg:#0B0E14;--card:#121722;--sep:#1E2636;--line:rgba(255,255,255,.08);
     --label:#8E98AA;--fg:#F5F5F7;--dim:#C7CEDA;
     --green:#34C759;--orange:#FF9500;--red:#FF3B30;--cyan:#38BDF8;
-    --font:"Google Sans","Google Sans Text","Product Sans","Roboto",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --font:ui-monospace,"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
   }
   *{box-sizing:border-box}
   [hidden]{display:none !important}
@@ -269,7 +269,7 @@ function resolveWsUrl(opts) {
 }
 /* ===================== PURE JS END ===================== */
 
-const FONT = '"Google Sans","Google Sans Text","Roboto",system-ui,sans-serif';
+const FONT = 'ui-monospace,"JetBrains Mono","SFMono-Regular",Menlo,monospace';
 const $ = (id) => document.getElementById(id);
 const WS_PORTS = [8765, 8766];
 const RECONNECT_MS = 2000;

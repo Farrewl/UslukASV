@@ -266,10 +266,11 @@ class VisionOffboardNavigator:
 
         try:
             print(f"Memuat model: {self.config.MODEL_PATH}")
-            self.gate_model = YOLO(self.config.MODEL_PATH).to(self.config.YOLO_DEVICE)
-            self.box_model = YOLO(self.config.BOX_MODEL_PATH).to(self.config.YOLO_DEVICE)
-            self.red_dock_model = YOLO(self.config.RED_DOCK_MODEL_PATH).to(self.config.YOLO_DEVICE)
-            self.blue_box_model = YOLO(self.config.BLUE_BOX_MODEL_PATH).to(self.config.YOLO_DEVICE)
+            clahe = getattr(self.config, 'VISION_CLAHE', True)
+            self.gate_model = YOLO(self.config.MODEL_PATH, clahe=clahe).to(self.config.YOLO_DEVICE)
+            self.box_model = YOLO(self.config.BOX_MODEL_PATH, clahe=clahe).to(self.config.YOLO_DEVICE)
+            self.red_dock_model = YOLO(self.config.RED_DOCK_MODEL_PATH, clahe=clahe).to(self.config.YOLO_DEVICE)
+            self.blue_box_model = YOLO(self.config.BLUE_BOX_MODEL_PATH, clahe=clahe).to(self.config.YOLO_DEVICE)
         except Exception as e:
             self.vision_ok = False
             print(f"ERROR memuat model: {e}")
@@ -278,7 +279,8 @@ class VisionOffboardNavigator:
             self.config.CAMERA_INDEX, self.config.FRAME_WIDTH,
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
             lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
-            lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False))
+            lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False),
+            label="CAM 1")
         # Warm-up: baca frame pertama agar staleness timer dimulai dari sekarang
         if self.cap is not None:
             ok, frame = self._read_main()
@@ -1125,9 +1127,10 @@ class VisionOffboardNavigator:
             self._last_stream_t = 0.0
             return
         hz = min(15.0, float(getattr(self.config, 'VIDEO_HZ', 15)))
-        if self._last_stream_t and (time.time() - self._last_stream_t) < (1.0 / hz):
+        now = time.monotonic()
+        if self._last_stream_t and (now - self._last_stream_t) < (1.0 / hz):
             return
-        self._last_stream_t = time.time()
+        self._last_stream_t = now
         info = {"state": self.current_state, "nav_status": status}
         if self.ui_info:
             info.update(self.ui_info)
@@ -1223,7 +1226,8 @@ class VisionOffboardNavigator:
             self.cap2 = None
         self.cap2, self.secondary_index = cam_mod.open_camera(
             self.config.SECONDARY_CAMERA_INDEX, self.config.FRAME_WIDTH,
-            self.config.FRAME_HEIGHT, self.config.CAMERA_FPS, exclude=self.camera_index)
+            self.config.FRAME_HEIGHT, self.config.CAMERA_FPS, exclude=self.camera_index,
+            label="CAM 2")
         if self.cap2 is None:
             # laptop dengan 1 webcam: cukup sekali peringatan, lalu backoff
             if not getattr(self, '_cap2_warned', False):

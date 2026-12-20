@@ -17,7 +17,7 @@ class Config:
                 print(f"PERINGATAN: Gagal membaca {TUNING_FILE}. Menggunakan nilai default. Error: {e}")
         
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
-        self.CAMERA_INDEX = int(os.environ.get('ASV_CAMERA', '0'))
+        self.CAMERA_INDEX = int(os.environ.get('ASV_CAMERA', '1'))
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
@@ -25,6 +25,14 @@ class Config:
         # Kunci exposure/white balance lewat v4l2-ctl (opsional, default mati)
         self.CAMERA_LOCK_EXPOSURE = bool(saved_params.get('CAMERA_LOCK_EXPOSURE', False))
         self.CAMERA_LOCK_WB = bool(saved_params.get('CAMERA_LOCK_WB', False))
+        # Mode ketat: index/path kamera eksplisit tidak boleh fallback ke kamera lain
+        self.CAMERA_STRICT = os.environ.get('ASV_CAMERA_STRICT', '0').lower() in ('1', 'true', 'yes')
+        # CLAHE kanal L (toggle: vision_filter.clahe di JSON atau ASV_CLAHE=0/1)
+        _vf = saved_params.get('vision_filter', {})
+        self.VISION_CLAHE = bool(_vf.get('clahe', True)) if isinstance(_vf, dict) else True
+        _clahe_env = os.environ.get('ASV_CLAHE')
+        if _clahe_env is not None:
+            self.VISION_CLAHE = _clahe_env.strip().lower() in ('1', 'true', 'yes')
         # Kualitas JPEG stream dashboard (45 hemat bandwidth/CPU)
         self.STREAM_JPEG_QUALITY = int(saved_params.get('STREAM_JPEG_QUALITY', 45))
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
