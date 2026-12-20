@@ -105,7 +105,7 @@ def test_paths_point_into_modules():
     assert config.MODELS_DIR.rstrip(os.sep).endswith(os.path.join("modules", "models"))
     assert os.path.isfile(os.path.join(config.MODELS_DIR, "best5.onnx"))
     assert config.TUNING_FILE.endswith(os.path.join("modules", "tuning_params.json"))
-    assert web._WEB_DIR.endswith(os.path.join("modules", "web"))
+    assert web._WEB_DIR == os.path.join(ROOT, "web")
     assert os.path.isfile(os.path.join(web._WEB_DIR, "index.html"))
 
 

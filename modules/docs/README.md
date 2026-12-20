@@ -8,6 +8,9 @@ Python hanya menjembatani kamera, MAVLink, dan web.
 ```
 main.py                    entry point headless (navigator + web)
 requirements.txt
+setup.sh / run.sh          launcher Linux (CachyOS/Arch)
+setup.bat / run.bat        launcher Windows 10/11
+web/index.html             dashboard statis + profile.webp
 modules/
   navigator_backend.py     logika misi (state machine)
   config.py                semua parameter (tuning_params.json untuk nilai runtime)
@@ -20,7 +23,6 @@ modules/
   tuning_params.json
   models/                  best5.onnx, box_hijau.onnx, blue_box.onnx, red_box.onnx
   rust/                    core Rust (src/lib.rs) + libaterkia_rust.so / aterkia_rust.dll
-  web/index.html           dashboard statis
   deploy/                  asv.service + 99-aterkia-usb.rules
   docs/                    README.md + DEPLOYMENT_GUIDE.md
   scripts/                 setup.sh/run.sh (Linux), setup.bat/run.bat (Windows), cek.py
@@ -113,7 +115,7 @@ Opsional, untuk membuka dashboard publik (mis. Vercel) tanpa input manual.
    ngrok config add-authtoken <TOKEN>
    ```
 2. **Pilih domain statis** di dashboard ngrok, mis. `aterkia-asv.ngrok-free.app`.
-3. **Isi `STATIC_TUNNEL_WS_URL`** di bagian atas `<script>` `modules/web/index.html`:
+3. **Isi `STATIC_TUNNEL_WS_URL`** di bagian atas `<script>` `web/index.html`:
    ```js
    const STATIC_TUNNEL_WS_URL = "wss://aterkia-asv.ngrok-free.app";
    ```

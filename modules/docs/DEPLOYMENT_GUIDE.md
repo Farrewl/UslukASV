@@ -55,15 +55,15 @@ menyalakan ngrok. Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat`.
 ## 4. Akses Internet via ngrok Static Domain (Opsional)
 
 1. Sekali saja di NUC: `ngrok config add-authtoken <TOKEN>` (dari terminal, tidak disimpan di repo).
-2. Isi `STATIC_TUNNEL_WS_URL = "wss://<domain-statis-ngrok>"` di bagian atas `<script>` `modules/web/index.html`.
+2. Isi `STATIC_TUNNEL_WS_URL = "wss://<domain-statis-ngrok>"` di bagian atas `<script>` `web/index.html`.
 3. Jalankan dengan `TUNNEL_DOMAIN=<domain-statis-ngrok> ./modules/scripts/run.sh` (Linux) atau
    `modules\scripts\run.bat` dengan `AUTO_START_NGROK=1` (Windows).
 4. Log ngrok: `/tmp/aterkia_ngrok.log` (Linux) atau `%TEMP%\aterkia_ngrok.log` (Windows).
 
 ### Vercel
 
-Bila dashboard publik di-deploy dari repo ini, set **Root Directory** = `modules/web`
-(isi `modules/web`: `index.html` + `profile.webp`).
+Bila dashboard publik di-deploy dari repo ini, set **Root Directory** = `web`
+(isi `web/`: `index.html` + `profile.webp`).
 
 Catatan paket gratis ngrok: halaman interstitial browser dapat mengganggu WebSocket upgrade dari
 host publik (Vercel). Uji lebih dulu; bila gagal atau tanpa internet, pakai akses LAN

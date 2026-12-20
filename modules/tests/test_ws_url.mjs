@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const html = readFileSync(join(here, "..", "web", "index.html"), "utf8");
+const html = readFileSync(join(here, "..", "..", "web", "index.html"), "utf8");
 
 const startMark = html.indexOf("PURE JS START");
 const endMark = html.indexOf("PURE JS END");

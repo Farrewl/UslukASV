@@ -1,4 +1,4 @@
-"""web.py — WebSocket telemetri + server statis dashboard (modules/web/index.html)."""
+"""web.py — WebSocket telemetri + server statis dashboard (web/index.html)."""
 import asyncio
 import http.server
 import os
@@ -27,7 +27,7 @@ else:
     print(f"--- ASV_CONTROL_TOKEN dimuat dari environment ---")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_WEB_DIR = os.path.join(_HERE, "web")
+_WEB_DIR = os.path.join(os.path.dirname(_HERE), "web")
 
 
 class _LoopQueue:
@@ -162,7 +162,7 @@ async def serve():
         try:
             async with websockets.serve(handler, WS_HOST, port, max_queue=2):
                 print(f"WebSocket  : ws://{WS_HOST}:{port}")
-                print(f"Dashboard  : http://{WS_HOST}:{WEB_PORT}  (statis: modules/web/index.html)")
+                print(f"Dashboard  : http://{WS_HOST}:{WEB_PORT}  (statis: web/index.html)")
                 await asyncio.Future()
             break
         except OSError as e:
