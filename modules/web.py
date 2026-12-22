@@ -8,6 +8,7 @@ import json
 import hmac
 import secrets
 import time
+from pathlib import Path
 
 from . import hub
 
@@ -26,8 +27,7 @@ if not ASV_CONTROL_TOKEN:
 else:
     print(f"--- ASV_CONTROL_TOKEN dimuat dari environment ---")
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_WEB_DIR = os.path.join(os.path.dirname(_HERE), "web")
+_WEB_DIR = str(Path(__file__).resolve().parent.parent / "web")
 
 
 class _LoopQueue:

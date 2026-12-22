@@ -12,9 +12,11 @@ rust/target/
 **/*.rs.bk
 *.so
 *.dll
+*.dylib
 
 # Runtime output & data lapangan
 captures/
+modules/captures/
 data/
 *.log
 

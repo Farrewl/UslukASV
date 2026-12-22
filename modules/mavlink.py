@@ -90,21 +90,32 @@ def list_candidates(preferred=None):
     env = os.environ.get("ASV_MAVLINK")
     if env and env not in found:
         found.insert(0, env)
+    if _IS_WIN:
+        # Path Unix tidak pernah valid di Windows (mis. env lama dari Linux).
+        found = [p for p in found if not str(p).startswith("/dev/")]
     return found
 
 
 MAVLINK_SOURCE_SYSTEM = 241  # source khusus, tidak bercampur dengan QGC (sysid 255)
 
 
+URI_PREFIXES = ("udp:", "udpin:", "udpout:", "tcp:")
+
+def is_connection_uri(value):
+    return isinstance(value, str) and value.strip().lower().startswith(URI_PREFIXES)
+
 def _is_autopilot_heartbeat(msg, own_system):
-    """Heartbeat dari autopilot (PX4), bukan heartbeat/gcs milik kita sendiri.
+    """Heartbeat dari autopilot (PX4), bukan loopback/gcs milik kita sendiri.
 
     PX4: srcSystem=1, srcComponent=1, autopilot=MAV_AUTOPILOT_PX4 (12).
     QGC/MAVProxy mengirim autopilot=MAV_AUTOPILOT_INVALID (8) -> ditolak.
+    Loopback source_system sendiri dan component 0 -> ditolak.
     """
     if msg is None or msg.get_type() != 'HEARTBEAT':
         return False
     if msg.get_srcSystem() == own_system:
+        return False
+    if getattr(msg, 'get_srcComponent', lambda: 1)() == 0:
         return False
     if msg.autopilot == mavutil.mavlink.MAV_AUTOPILOT_INVALID:
         return False
@@ -124,8 +135,36 @@ def _wait_autopilot_heartbeat(master, own_system, timeout_s):
     return None
 
 
+def _connect_uri(uri, timeout_s, source_system):
+    """Koneksi langsung URI MAVLink (UDP/TCP) tanpa scan serial/baud."""
+    try:
+        master = mavutil.mavlink_connection(uri, source_system=source_system)
+    except Exception as e:
+        err = f"{uri}: {e}"
+        print(f"ERROR: gagal membuka MAVLink {err}")
+        return None, err
+    hb = _wait_autopilot_heartbeat(master, source_system, timeout_s)
+    if hb is None:
+        try:
+            master.close()
+        except Exception:
+            pass
+        err = f"{uri}: tidak ada heartbeat"
+        print(f"ERROR: MAVLink tidak terdeteksi ({err})")
+        return None, err
+    tgt_sys = hb.get_srcSystem()
+    tgt_comp = hb.get_srcComponent() or 1
+    master.target_system = tgt_sys
+    master.target_component = tgt_comp
+    print(f"PX4 terhubung: {uri} "
+          f"(target sysid {tgt_sys}, comp {tgt_comp}, autopilot {hb.autopilot})")
+    return master, uri
+
+
 def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOURCE_SYSTEM):
     """Coba semua port + baud sampai ada heartbeat. Return (master, label) atau (None, err)."""
+    if is_connection_uri(preferred):
+        return _connect_uri(preferred.strip(), timeout_s, source_system)
     err = "tidak ada port serial"
     for port in list_candidates(preferred):
         for rate in ([baud] if baud else BAUDS):
@@ -160,6 +199,7 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
             except Exception:
                 pass
             err = f"{port}@{rate}: tidak ada heartbeat"
+    print(f"ERROR: Pixhawk tidak terdeteksi ({err}). Periksa kabel USB dan port serial.")
     return None, err
 
 

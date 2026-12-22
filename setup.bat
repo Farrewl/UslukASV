@@ -15,21 +15,19 @@ if not defined PY (
 )
 if not defined PY (
   echo ERROR: Python tidak ditemukan di PATH.
-  echo Install Python 3.11/3.12 64-bit dari python.org, centang "Add python.exe to PATH".
+  echo Install Python 3.10+ 64-bit dari python.org, centang "Add python.exe to PATH".
   exit /b 1
 )
 
 %PY% -c "import sys; raise SystemExit(0 if sys.version_info >= (3,10) else 1)"
 if errorlevel 1 (
-  echo ERROR: Python 3.10+ diperlukan. Versi sekarang:
-  %PY% -V
+  echo ERROR: Python 3.10+ diperlukan.
   exit /b 1
 )
 
 where cargo >nul 2>&1
 if errorlevel 1 (
   echo ERROR: cargo ^(Rust^) belum terpasang. Install dari https://rustup.rs
-  echo Toolchain yang dipakai: x86_64-pc-windows-msvc
   exit /b 1
 )
 
@@ -61,22 +59,23 @@ if errorlevel 1 (
   echo ERROR: build Rust gagal.
   echo Pastikan "Visual Studio Build Tools" terpasang dengan workload
   echo "Desktop development with C++" ^(menyediakan linker MSVC link.exe^).
-  echo Setelah itu buka Command Prompt baru dan jalankan setup.bat lagi.
   exit /b 1
 )
 
-if not exist "modules\rust\target\release\aterkia_rust.dll" (
-  echo ERROR: modules\rust\target\release\aterkia_rust.dll tidak ditemukan setelah build.
+set "DLL_SRC=modules\rust\target\release\aterkia_rust.dll"
+if not exist "%DLL_SRC%" set "DLL_SRC=modules\rust\target\release\libaterkia_rust.dll"
+if not exist "%DLL_SRC%" (
+  echo ERROR: aterkia_rust.dll tidak ditemukan setelah build.
   exit /b 1
 )
-copy /y "modules\rust\target\release\aterkia_rust.dll" "modules\rust\aterkia_rust.dll" >nul
+copy /y "%DLL_SRC%" "modules\rust\aterkia_rust.dll" >nul
 if errorlevel 1 (
   echo ERROR: gagal menyalin aterkia_rust.dll ke modules\rust\
   exit /b 1
 )
 
 echo Verifikasi ABI Rust...
-.venv\Scripts\python.exe -c "from modules import rust_core as rc; assert rc.AVAILABLE; p=rc.PID(kp=1.0,ki=0.0,kd=0.05,output_limit=0.8); e=rc.EKF(init_heading=0.0); p.update(0.1,0.033); e.predict(0.1,0.033); print('OK:', rc.LIB_PATH)"
+.venv\Scripts\python.exe modules\scripts\cek.py rust
 if errorlevel 1 (
   echo ERROR: verifikasi ABI Rust gagal.
   exit /b 1

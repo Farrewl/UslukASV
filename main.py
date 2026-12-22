@@ -12,16 +12,36 @@ os.environ.setdefault("OMP_NUM_THREADS", "2")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("ASV_CV_THREADS", "2")
 
+import argparse
 import asyncio
 import signal
 import sys
 import threading
 
-from modules import web
-from modules.navigator_backend import NavigatorThread
 
-def main():
-    worker = NavigatorThread()
+def _parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Aterkia ASV - navigasi otonom visual")
+    parser.add_argument(
+        "--mavlink", metavar="ALAMAT", default=None,
+        help="alamat MAVLink: path serial (/dev/tty* atau COM*) atau URI "
+             "udp:/udpin:/udpout:/tcp: (mis. udpin:127.0.0.1:14540); default auto-scan serial USB",
+    )
+    parser.add_argument(
+        "--cam", metavar="PATH_ATAU_INDEX", default=None,
+        help="kamera utama: path perangkat (mis. /dev/video10) atau index angka; "
+             "default target kamera konfigurasi",
+    )
+    return parser.parse_args(argv)
+
+def main(argv=None):
+    args = _parse_args(argv)
+    try:
+        from modules import web
+        from modules.navigator_backend import NavigatorThread
+        worker = NavigatorThread(camera_override=args.cam, mavlink_override=args.mavlink)
+    except Exception as e:
+        print(f"FATAL: {e}")
+        return 1
     stop = threading.Event()
 
     def _shutdown(*_a):
@@ -31,10 +51,13 @@ def main():
         except Exception:
             pass
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
         try:
             signal.signal(sig, _shutdown)
-        except Exception:
+        except (ValueError, OSError, AttributeError):
             pass
 
     worker.start()
@@ -44,6 +67,10 @@ def main():
 
     try:
         while not stop.is_set():
+            if not worker.is_alive():
+                print("FATAL: navigator berhenti.")
+                stop.set()
+                break
             loop.run_until_complete(asyncio.sleep(0.2))
     except (KeyboardInterrupt, SystemExit):
         pass

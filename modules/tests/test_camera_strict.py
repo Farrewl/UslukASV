@@ -1,13 +1,7 @@
-"""test_camera_strict.py — index kamera eksplisit tidak boleh fallback diam-diam.
-
-Menjaga:
-- path /dev/v4l/by-id (atau device sama) dikecualikan lewat realpath, bukan cuma index
-- mode ketat (ASV_CAMERA_STRICT) hanya mencoba target yang disetel
-- mode longgar tetap bisa fallback (laptop satu kamera)
-- toggle CLAHE dibaca dari config
-"""
+"""test_camera_strict.py — target kamera eksplisit, tanpa fallback."""
 import os
 import sys
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -15,22 +9,22 @@ from modules import camera
 from modules import config as cfg
 
 
-def test_exclude_by_realpath_skips_same_device(monkeypatch):
-    mapping = {"/dev/video0": "/dev/video0",
-               "/dev/v4l/by-id/cam1": "/dev/video0",
-               "/dev/video2": "/dev/video2"}
-    monkeypatch.setattr(camera, "_realpath", lambda p: mapping.get(str(p)))
-    idxs = camera._candidate_indexes(0, exclude="/dev/v4l/by-id/cam1")
-    assert 0 not in idxs
-    assert 2 in idxs
+def test_open_camera_membuka_target(monkeypatch):
+    seen = []
+
+    def fake_open(dev, *a, **k):
+        seen.append(dev)
+        return object(), types.SimpleNamespace(shape=(480, 640, 3))
+
+    monkeypatch.setattr(camera, "_open_device", fake_open)
+    monkeypatch.setattr(camera, "_log_devices_once", lambda: None)
+    monkeypatch.setattr(camera, "_apply_v4l2_locks", lambda *a, **k: None)
+    cap, idx = camera.open_camera(2)
+    assert cap is not None and idx == 2
+    assert seen == [2]
 
 
-def test_exclude_index_converted(monkeypatch):
-    monkeypatch.setattr(camera, "_realpath", lambda p: None)
-    assert 1 not in camera._candidate_indexes(0, exclude=1)
-
-
-def test_strict_mode_only_tries_explicit_target(monkeypatch):
+def test_open_camera_gagal_tanpa_fallback(monkeypatch):
     calls = []
 
     def fake_open(dev, *a, **k):
@@ -39,30 +33,18 @@ def test_strict_mode_only_tries_explicit_target(monkeypatch):
 
     monkeypatch.setattr(camera, "_open_device", fake_open)
     monkeypatch.setattr(camera, "_log_devices_once", lambda: None)
-    monkeypatch.setenv("ASV_CAMERA_STRICT", "1")
-    monkeypatch.delenv("ASV_CAMERA", raising=False)
     cap, idx = camera.open_camera(3)
     assert cap is None and idx is None
-    assert calls == [3], "mode ketat tidak boleh mencoba index lain"
+    assert calls == [3], "tidak boleh mencoba index lain"
 
 
-def test_loose_mode_falls_back(monkeypatch):
-    seen = []
-
-    def fake_open(dev, *a, **k):
-        seen.append(dev)
-        if dev == 5:
-            import types
-            return object(), types.SimpleNamespace(shape=(480, 640, 3))
-        return None, None
-
-    monkeypatch.setattr(camera, "_open_device", fake_open)
+def test_open_camera_menolak_device_sama(monkeypatch):
+    calls = []
+    monkeypatch.setattr(camera, "_open_device", lambda *a, **k: calls.append(a) or (None, None))
     monkeypatch.setattr(camera, "_log_devices_once", lambda: None)
-    monkeypatch.delenv("ASV_CAMERA_STRICT", raising=False)
-    monkeypatch.delenv("ASV_CAMERA", raising=False)
-    cap, idx = camera.open_camera(7)
-    assert cap is not None and idx == 5
-    assert seen[0] == 7
+    cap, idx = camera.open_camera(0, exclude=0)
+    assert cap is None and idx is None
+    assert calls == []
 
 
 def test_clahe_toggle_from_config(monkeypatch):
@@ -70,3 +52,23 @@ def test_clahe_toggle_from_config(monkeypatch):
     assert cfg.Config().VISION_CLAHE is False
     monkeypatch.setenv("ASV_CLAHE", "1")
     assert cfg.Config().VISION_CLAHE is True
+
+
+def test_open_camera_path_langsung(monkeypatch):
+    frame = types.SimpleNamespace(shape=(480, 640, 3), size=640 * 480 * 3)
+    seen = []
+    monkeypatch.setattr(camera, "_open_device", lambda dev, *a, **k: (seen.append(dev) or object(), frame))
+    monkeypatch.setattr(camera, "_apply_v4l2_locks", lambda *a, **k: None)
+    monkeypatch.setattr(camera, "_log_devices_once", lambda: None)
+    cap, target = camera.open_camera("/dev/video10")
+    assert cap is not None and target == "/dev/video10"
+    assert seen == ["/dev/video10"]
+
+
+def test_mjpg_ditolak_lanjut_format_default(monkeypatch):
+    frame = types.SimpleNamespace(shape=(480, 640, 3), size=640 * 480 * 3)
+    calls = []
+    monkeypatch.setattr(camera, "_try_warmup", lambda cap, fourcc=None: (calls.append(fourcc) or (fourcc is None, frame)))
+    ok, out = camera._configure_and_warmup(object(), 640, 480, 30)
+    assert ok and out is frame
+    assert calls == ["MJPG", "YUY2", None]

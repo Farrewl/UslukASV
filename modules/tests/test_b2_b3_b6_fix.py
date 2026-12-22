@@ -192,7 +192,6 @@ def test_b4_ready_times_out_without_hanging(monkeypatch):
     n.last_hb_rx = 0.0
     n.geofence = type("G", (), {"status": "UNKNOWN", "polygon_enu": []})()
     n._publish_telemetry = lambda: None
-    n.config.ASV_ALLOW_NO_GEOFENCE = False
     n.config.READY_TIMEOUT_S = 0.05
 
     t0 = time.monotonic()
@@ -206,7 +205,7 @@ def test_b4_ready_succeeds_when_all_conditions_met():
     n = _nav()
     n.running = True
     n.state = "READY"
-    n.master = object()
+    n.master = __import__('types').SimpleNamespace(recv_match=lambda **k: None)
     n.last_hb_rx = time.monotonic()
     n.staleness.mark_frame(True)
     n.geofence = type("G", (), {"status": "OK", "polygon_enu": [[0, 0]]})()
@@ -254,37 +253,3 @@ def test_b9_battery_hysteresis_recovery():
     assert n._batt_failsafe is False
 
 
-# ------------------------------------------------------------------ B4 reconnect
-def test_b4_reconnect_never_auto_arms(monkeypatch):
-    n = _nav()
-    n.running = True
-    n.state = "RUNNING"
-    n._reconnecting = True
-    n.last_hb_rx = 0.0
-    n.mav_link = "-"
-    n.forwarder = None
-    n._mav_write_lock = __import__("threading").Lock()
-    n.config.SERIAL_PORT = "auto"
-    n.config.BAUD_RATE = None
-    n.config.GCS_FORWARD = False
-    armed = {"n": 0}
-    n._prepare_for_offboard = lambda: armed.__setitem__("n", armed["n"] + 1)
-    n._start_mav_forwarder = lambda: None
-    n._mav_write = lambda label, fn: None
-    n.start_requested = __import__("threading").Event()
-    n.start_requested.set()
-
-    class _M:
-        pass
-
-    monkeypatch.setattr(mavlink, "connect", lambda *a, **k: (_M(), "/dev/ttyACM0"))
-    from modules import navigator_backend as nb
-    monkeypatch.setattr(nb.mav_mod, "connect", lambda *a, **k: (_M(), "/dev/ttyACM0"))
-    monkeypatch.setattr(nb.mav_mod, "request_streams", lambda m: None)
-
-    n._reconnect_worker()
-    assert armed["n"] == 0, "reconnect tidak boleh auto-arm"
-    assert n.state == "READY"
-    assert n.start_requested.is_set() is False
-    assert abs(n.last_hb_rx - time.monotonic()) < 5.0, \
-        "last_hb_rx harus jam monotonic, bukan epoch"

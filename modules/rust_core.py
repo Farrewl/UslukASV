@@ -2,8 +2,8 @@
 
 Python tidak menduplikasi rumus apa pun: nav, fuzzy P-gain, PID, EKF, mixer,
 dan geometri gate/box semuanya dieksekusi fungsi Rust di dalam
-modules/rust/libaterkia_rust.so (Linux) atau modules/rust/aterkia_rust.dll
-(Windows). Lihat modules/rust/src/lib.rs.
+modules/rust/libaterkia_rust.so (Linux) atau aterkia_rust.dll (Windows).
+Lihat modules/rust/src/lib.rs.
 
 Build Linux  : ./setup.sh
 Build Windows: setup.bat
@@ -13,17 +13,11 @@ import os
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
-# Nama pustaka per platform, dicari di modules/rust/ lalu target/release/.
 if sys.platform == "win32":
     _CANDIDATES = ("aterkia_rust.dll",)
 else:
     _CANDIDATES = ("libaterkia_rust.so",)
-_SEARCH_DIRS = (
-    os.path.join(_HERE, "rust"),
-    os.path.join(_HERE, "rust", "target", "release"),
-    _HERE,
-)
+_SEARCH_DIRS = (os.path.join(_HERE, "rust"),)
 
 _D = ctypes.c_double
 _I = ctypes.c_int

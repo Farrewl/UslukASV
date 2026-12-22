@@ -1,9 +1,10 @@
-import os, json
-cur_dir = os.path.dirname(os.path.abspath(__file__))
-root_dir = os.path.dirname(cur_dir)
-TUNING_FILE = os.path.join(cur_dir, "tuning_params.json")
-MODELS_DIR = os.path.join(cur_dir, "models") + os.sep
-CAPTURES_DIR = os.path.join(root_dir, "captures") + os.sep
+from pathlib import Path
+import json, os
+
+_MODULE_DIR = Path(__file__).resolve().parent
+TUNING_FILE = str(_MODULE_DIR / "tuning_params.json")
+MODELS_DIR = str(_MODULE_DIR / "models") + os.sep
+CAPTURES_DIR = str(_MODULE_DIR / "captures") + os.sep
 
 class Config:
     def __init__(self):
@@ -19,7 +20,7 @@ class Config:
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
         # Kamera: index ("1") atau path udev stabil
         # ("/dev/v4l/by-id/usb-...-video-index0").
-        # Urutan: env ASV_CAMERA > tuning_params.json key CAMERA_INDEX > 1.
+        # Urutan: env ASV_CAMERA > tuning_params.json key CAMERA_INDEX > 0.
         # Nilai None/-1/"off" untuk SECONDARY mematikan kamera kedua.
         def _cam_target(value):
             if value is None or isinstance(value, bool):
@@ -31,8 +32,8 @@ class Config:
 
         _env_cam = os.environ.get('ASV_CAMERA')
         _cam = _cam_target(_env_cam if (_env_cam or '').strip() else
-                           saved_params.get('CAMERA_INDEX', 1))
-        self.CAMERA_INDEX = 1 if _cam is None else _cam
+                           saved_params.get('CAMERA_INDEX', 0))
+        self.CAMERA_INDEX = 0 if _cam is None else _cam
         self.FRAME_WIDTH = 640
         self.FRAME_HEIGHT = 480
         self.CAMERA_FPS = 30
@@ -40,10 +41,6 @@ class Config:
         # Kunci exposure/white balance lewat v4l2-ctl (opsional, default mati)
         self.CAMERA_LOCK_EXPOSURE = bool(saved_params.get('CAMERA_LOCK_EXPOSURE', False))
         self.CAMERA_LOCK_WB = bool(saved_params.get('CAMERA_LOCK_WB', False))
-        # Mode ketat: index/path kamera eksplisit tidak boleh fallback ke kamera lain
-        _strict_env = os.environ.get('ASV_CAMERA_STRICT')
-        _strict_val = _strict_env if _strict_env is not None else saved_params.get('CAMERA_STRICT', False)
-        self.CAMERA_STRICT = str(_strict_val).strip().lower() in ('1', 'true', 'yes')
         # CLAHE kanal L (toggle: vision_filter.clahe di JSON atau ASV_CLAHE=0/1)
         _vf = saved_params.get('vision_filter', {})
         self.VISION_CLAHE = bool(_vf.get('clahe', True)) if isinstance(_vf, dict) else True
@@ -54,7 +51,6 @@ class Config:
         self.STREAM_JPEG_QUALITY = int(saved_params.get('STREAM_JPEG_QUALITY', 45))
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
         self.GEOFENCE_POLYGON_ENU = saved_params.get('GEOFENCE_POLYGON_ENU', [])  # list [x, y] ENU meter relative to first fix
-        self.ASV_ALLOW_NO_GEOFENCE = os.environ.get('ASV_ALLOW_NO_GEOFENCE', '0').lower() in ('1', 'true', 'yes')
         self.VIDEO_HZ = 15
         self.SERIAL_PORT = os.environ.get('ASV_MAVLINK', 'auto')
         self.BAUD_RATE = int(os.environ.get('ASV_BAUD', '0')) or None  # None = auto 115200/57600/921600/460800
@@ -105,8 +101,6 @@ class Config:
         self.FUZZY_REF_GATE_WIDTH_M = float(saved_params.get('FUZZY_REF_GATE_WIDTH_M', 1.0))
         self.MIN_BUOY_AREA_PX = saved_params.get('MIN_BUOY_AREA_PX', 80)
         self.GATE_AREA_SIMILARITY_RATIO = saved_params.get('GATE_AREA_SIMILARITY_RATIO', 0.5)
-
-        # Misi Foto Waypoint
 
         # Misi Box Hijau
         self.SEARCH_THRUST = saved_params.get('SEARCH_THRUST', 0.4)

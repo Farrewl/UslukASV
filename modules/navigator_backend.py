@@ -9,18 +9,10 @@ from . import camera as cam_mod
 from . import mavlink as mav_mod
 from .vision import OnnxYOLO as YOLO
 from pymavlink import mavutil
-import numpy as np
 import time, math, cv2, base64, threading, json, datetime
 import os
 
 GATE_ORIENT_LUMINANCE_TOL_PX = 30.0
-
-# Kamera ke-2 (opsional) tidak boleh membanjiri log saat laptop hanya
-# punya 1 webcam: backoff eksponensial, maksimal 5 menit sekali coba.
-SECONDARY_BACKOFF_S = 30.0
-SECONDARY_BACKOFF_MAX_S = 300.0
-CAM_REOPEN_BACKOFF_S = 1.0
-CAM_REOPEN_BACKOFF_MAX_S = 8.0
 
 def GATE_ORIENTATION_OK(red_cx, green_cx, tol=GATE_ORIENT_LUMINANCE_TOL_PX):
     """Merah harus di kiri hijau. `red_cx - green_cx` negatif bila benar.
@@ -164,8 +156,20 @@ class Staleness:
 
 
 class VisionOffboardNavigator:
-    def __init__(self, config):
+    def __init__(self, config, camera_override=None, mavlink_override=None):
         self.config = config
+        self.camera_target = config.CAMERA_INDEX if camera_override is None else camera_override
+        self.mavlink_target = config.SERIAL_PORT if mavlink_override is None else mavlink_override
+        if isinstance(self.camera_target, str):
+            self.camera_target = self.camera_target.strip()
+            if not self.camera_target:
+                raise RuntimeError("--cam kosong")
+            if self.camera_target.isdigit():
+                self.camera_target = int(self.camera_target)
+        if isinstance(self.mavlink_target, str):
+            self.mavlink_target = self.mavlink_target.strip()
+            if not self.mavlink_target:
+                raise RuntimeError("--mavlink kosong")
         self.gate_model = self.box_model = self.red_dock_model = self.blue_box_model = None
 
         self.cap = None
@@ -179,7 +183,6 @@ class VisionOffboardNavigator:
         # --- safety / concurrency ---
         self.running = False
         self.state = "DISARMED"
-        self.start_requested = threading.Event()
         self._cmd_thread = None
         self._cmd_lock = threading.Lock()
         self.cmd_thrust = 0.0
@@ -189,7 +192,6 @@ class VisionOffboardNavigator:
         self.failsafe_active = False
         self.last_hb_rx = time.monotonic()
         self._last_hb_tx = 0.0
-        self._reconnecting = False
         self._cleanup_done = False
         self._mav_write_lock = threading.Lock()
         self.control_thread = None
@@ -198,8 +200,6 @@ class VisionOffboardNavigator:
 
         # --- camera recovery ---
         self._main_read_fail = 0
-        self._cap2_read_fail = 0
-        self._cap2_retry = 0.0
         self.cap2 = None
         self.secondary_frame = None
         self.secondary_index = None
@@ -208,7 +208,6 @@ class VisionOffboardNavigator:
         self._cam_status_lock = threading.Lock()
         self._cam_ok = False
         self._cam_reopen_thread = None
-        self._cap2_backoff = SECONDARY_BACKOFF_S
 
         # --- telemetry ---
         self.last_attitude_msg = None
@@ -252,7 +251,6 @@ class VisionOffboardNavigator:
         self.yaw_pid = rc.PID(kp=1.0, ki=0.0, kd=0.05, output_limit=0.8)
         self.ekf = rc.EKF(init_heading=0.0)
         self.last_ekf_t = time.monotonic()
-        self.last_mav_retry = 0.0
         self.forwarder = None
         self.ui_info = {}
         self._last_telem_t = 0.0
@@ -276,32 +274,37 @@ class VisionOffboardNavigator:
             print(f"ERROR memuat model: {e}")
 
         self.cap, self.camera_index = cam_mod.open_camera(
-            self.config.CAMERA_INDEX, self.config.FRAME_WIDTH,
+            self.camera_target, self.config.FRAME_WIDTH,
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
             lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
             lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False),
-            strict=getattr(self.config, 'CAMERA_STRICT', None),
             label="CAM 1")
-        # Warm-up: baca frame pertama agar staleness timer dimulai dari sekarang
-        if self.cap is not None:
-            ok, frame = self._read_main()
-            if ok:
-                print(f"Warm-up kamera OK, frame {frame.shape[1]}x{frame.shape[0]}")
-            else:
-                print("Warm-up kamera: frame kosong")
+        if self.cap is None:
+            raise RuntimeError("kamera utama tidak terdeteksi")
+        ok, frame = self._read_main()
+        if not ok:
+            self.cap.release()
+            raise RuntimeError("kamera utama tidak mengirim frame")
+        print(f"Warm-up kamera OK, frame {frame.shape[1]}x{frame.shape[0]}")
         self._open_secondary()
 
         self.processing_width, self.processing_height = 640, 360
         self.image_center_x = self.processing_width / 2.0
         self.roi_top_y_cutoff = int(self.processing_height * self.config.ROI_TOP_CUTOFF_PERCENT)
 
+        mav_baud = None if mav_mod.is_connection_uri(self.mavlink_target) else self.config.BAUD_RATE
         self.master, mav_label = mav_mod.connect(
-            self.config.SERIAL_PORT, self.config.BAUD_RATE,
+            self.mavlink_target, mav_baud,
             source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)))
-        if self.master:
-            self.mav_link = mav_label
-            self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
-            self._start_mav_forwarder()
+        if self.master is None:
+            if self.cap is not None:
+                self.cap.release()
+            if self.cap2 is not None:
+                self.cap2.release()
+            raise RuntimeError("Pixhawk tidak terdeteksi")
+        self.mav_link = mav_label
+        self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
+        self._start_mav_forwarder()
 
     # ============================================================ MAVLink helpers
     def _mav_write(self, label, fn):
@@ -502,10 +505,7 @@ class VisionOffboardNavigator:
     # ============================================================ telemetry
     def _update_telemetry(self):
         if not self.master:
-            self._mav_reconnect()
             return
-        if not hasattr(self.master, 'recv_match'):
-            return  # master tiruan di unit test
         try:
             msg = self.master.recv_match(blocking=False)
         except Exception:
@@ -620,10 +620,6 @@ class VisionOffboardNavigator:
             self._cam_status_lock = threading.Lock()
         if not hasattr(self, '_cam_ok'):
             self._cam_ok = False
-        if not hasattr(self, '_cam_reopen_thread'):
-            self._cam_reopen_thread = None
-        if not hasattr(self, '_cap2_backoff'):
-            self._cap2_backoff = SECONDARY_BACKOFF_S
         return self._cap_lock
 
     def _set_cam_ok(self, ok):
@@ -657,75 +653,35 @@ class VisionOffboardNavigator:
                 ok, frame = False, None
         return ok, frame
 
-    def _schedule_cam_reopen(self):
-        """Buka ulang kamera USB di thread terpisah agar loop 30 Hz tidak blokir."""
-        self._cam_state()
-        th = self._cam_reopen_thread
-        if th is not None and th.is_alive():
-            return
-        self._cam_reopen_thread = threading.Thread(
-            target=self._cam_reopen_worker, daemon=True, name="cam-reopen")
-        self._cam_reopen_thread.start()
-
-    def _cam_reopen_worker(self):
-        lock = self._cam_state()
-        backoff = CAM_REOPEN_BACKOFF_S
-        while self.running:
-            with lock:
-                old, self.cap = self.cap, None
-            if old is not None:
-                try: old.release()
-                except Exception: pass
-            cap, idx = cam_mod.open_camera(
-                self.config.CAMERA_INDEX, self.config.FRAME_WIDTH,
-                self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
-                lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
-                lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False))
-            if cap is not None:
-                with lock:
-                    self.cap, self.camera_index = cap, idx
-                self._set_cam_ok(True)
-                self._main_read_fail = 0
-                print("Kamera utama pulih (reopen sukses).")
-                return
-            time.sleep(backoff)
-            backoff = min(CAM_REOPEN_BACKOFF_MAX_S, backoff * 2.0)
-
     # ============================================================ main run
     def _wait_ready(self):
-        """Tunggu telemetri + kamera + geofence valid, dibatasi READY_TIMEOUT_S.
-
-        B4: pakai jam monotonic, bukan `time.time`, supaya perubahan jam sistem
-        (NTP/NUC) tidak membuat fase READY menggantung tanpa batas. Gagal
-        timeout = FAULT, tanpa arm ulang otomatis.
-        """
+        """Tunggu telemetri + kamera valid, dibatasi READY_TIMEOUT_S."""
         timeout = float(getattr(self.config, 'READY_TIMEOUT_S', 30.0))
-        allow_no_telem = os.environ.get('ASV_ALLOW_NO_TELEM', '0').lower() in ('1', 'true', 'yes')
         deadline = time.monotonic() + timeout
         while self.running and self.state == "READY":
-            if getattr(self, 'master', None) is not None:
+            if self.master is not None:
                 self._update_telemetry()
             self._publish_telemetry()
             if getattr(self, 'cap2', None) is not None:
                 self._update_secondary()
-            # Baca & stream agar dashboard tidak NO FEED saat READY
             ret, frame_h = self._read_main()
             if ret:
+                self.staleness.mark_frame(True)
                 f = cv2.resize(frame_h, (self.processing_width, self.processing_height))
                 self._set_cam_ok(True)
                 dets = self._detect_objects(f, self.gate_model)
                 counts = self._visualize(f, dets, None, None, None)
                 self._stream_frame(f, "READY_WAIT", counts)
-            telem_ok = (self.master is not None and (time.monotonic() - self.last_hb_rx) <= 2.0) or allow_no_telem
-            cam_ok = self.cam_ok() and getattr(self, 'staleness', None) is not None and self.staleness.is_fresh
-            gf_ok = (self.geofence.status == "OK") or \
-                (getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False)
-                 and self.geofence.status in ("OK", "UNKNOWN"))
+            else:
+                self._set_cam_ok(False)
+            telem_ok = self.master is not None and (time.monotonic() - self.last_hb_rx) <= 2.0
+            cam_ok = self.cam_ok() and self.staleness is not None and self.staleness.is_fresh
+            gf_ok = (not self.geofence.polygon_enu) or self.geofence.status == "OK"
             if telem_ok and cam_ok and gf_ok:
                 return True
             if time.monotonic() > deadline:
                 print(f"FATAL: READY timeout {timeout:.0f} s "
-                      f"(telem={telem_ok} cam={cam_ok} gf={gf_ok} allow_no_telem={allow_no_telem})")
+                      f"(telem={telem_ok} cam={cam_ok} gf={gf_ok})")
                 return False
             time.sleep(0.05)
         return False
@@ -735,79 +691,31 @@ class VisionOffboardNavigator:
             print("FATAL: model visi gagal dimuat; menolak start navigasi.")
             self._cleanup()
             return
-        if not getattr(self.config, 'ASV_ALLOW_NO_GEOFENCE', False) and \
-                len(getattr(self, 'geofence', Geofence([])).polygon_enu) < 3:
-            print("FATAL: poligon geofence belum dikonfigurasi (config GEOFENCE_POLYGON_ENU). Arm ditolak.")
-            print("  Isi poligon arena (list [x, y] ENU meter) atau set ASV_ALLOW_NO_GEOFENCE=1 dengan sadar.")
-            self._cleanup()
-            return
-        print("Menunggu command start (token) atau ASV_AUTOSTART=1 ...")
         self.running = True
         self.last_hb_rx = time.monotonic()
-        self.state = "DISARMED"
         if self.redis_client:
             self._cmd_thread = threading.Thread(target=self._ws_command_loop, daemon=True)
             self._cmd_thread.start()
-        autostart = os.environ.get('ASV_AUTOSTART', '0').lower() in ('1', 'true', 'yes')
-        stream_period = 1.0 / min(15.0, float(getattr(self.config, 'VIDEO_HZ', 15)))
-        while self.running and self.state == "DISARMED":
-            self._publish_telemetry()
-            if getattr(self, 'cap2', None) is not None:
-                self._update_secondary()
-            # Dashboard harus tetap menerima frame walau belum START/READY:
-            # tanpa ini klien hanya melihat telemetri dan terus "NO FEED".
-            self._update_telemetry()
-            ret, frame_h = self._read_main()
-            if ret:
-                self._set_cam_ok(True)
-                frame = cv2.resize(frame_h, (self.processing_width, self.processing_height))
-                if self.roi_top_y_cutoff > 0:
-                    cv2.rectangle(frame, (0, 0),
-                                  (self.processing_width, self.roi_top_y_cutoff), (0, 0, 0), -1)
-                # Bbox mentah tetap tampil sebelum start (dashboard monitor-only).
-                dets = self._detect_objects(frame, self.gate_model)
-                counts = self._visualize(frame, dets, None, None, None)
-                self._stream_frame(frame, "DISARMED", counts)
-            else:
-                self._set_cam_ok(False)
-            if autostart or self.start_requested.is_set():
-                break
-            time.sleep(stream_period)
-        if not self.running:
-            self.state = "FAULT"
-            print("FATAL: tidak ada command start; cleanup tanpa arm.")
-            self._cleanup()
-            return
-
-        # READY: telemetri + kamera + geofence harus valid sebelum arm
         self.state = "READY"
         if not self._wait_ready():
             self.state = "FAULT"
-            print("FATAL: READY gagal (telemetri/kamera/geofence belum valid).")
+            print("FATAL: READY gagal (telemetri/kamera belum valid).")
             self._cleanup()
             return
-
         self.state = "RUNNING"
-        allow_no_telem = os.environ.get('ASV_ALLOW_NO_TELEM', '0').lower() in ('1', 'true', 'yes')
-        if allow_no_telem and self.master is None:
-            print("MODE BENCH (ASV_ALLOW_NO_TELEM=1 tanpa Pixhawk): melewati Offboard & Arm, menjalankan loop visi & dashboard saja.")
-        else:
-            print("Mempersiapkan mode Offboard...")
-            if not self._prepare_for_offboard():
-                print("FATAL: gagal masuk OFFBOARD/ARM; menolak start.")
-                self.state = "FAULT"
-                self._cleanup()
-                return
-
-            self.control_thread = threading.Thread(target=self._control_loop, daemon=True)
-            self.control_thread.start()
+        print("Mempersiapkan mode Offboard...")
+        if not self._prepare_for_offboard():
+            print("FATAL: gagal masuk OFFBOARD/ARM; menolak start.")
+            self.state = "FAULT"
+            self._cleanup()
+            return
+        self.control_thread = threading.Thread(target=self._control_loop, daemon=True)
+        self.control_thread.start()
 
         wait_start = time.time()
-        while self.running and self.current_yaw_rad is None and (time.time() - wait_start) < (2.0 if allow_no_telem else 10.0):
-            self._publish_telemetry(); self._update_secondary()
-            ret, frame_h = self.cap.read() if self.cap else (False, None)
-            f = cv2.resize(frame_h, (self.processing_width, self.processing_height)) if ret else np.zeros((360, 640, 3), np.uint8)
-            self._stream_frame(f, "WAITING_TELEM")
+        while self.running and self.current_yaw_rad is None and (time.time() - wait_start) < 10.0:
+            self._publish_telemetry()
+            self._update_secondary()
             time.sleep(0.05)
 
         self.last_loop_t = time.time()
@@ -822,22 +730,23 @@ class VisionOffboardNavigator:
                 self._fps = min(60.0, self._fps)
 
                 ret, frame_high_res = self._read_main()
-                fresh = self.staleness.mark_frame(ret)
+                self.staleness.mark_frame(ret)
                 if not ret:
                     self._set_cam_ok(False)
                     self._main_read_fail += 1
                     if self._main_read_fail >= 30:
-                        print("Kamera utama putus, reopen di thread grabber...")
-                        self._schedule_cam_reopen()
-                        self._main_read_fail = 0
-                    frame = np.zeros((self.processing_height, self.processing_width, 3), np.uint8)
+                        print("FATAL: kamera utama terputus; keluar.")
+                        with self._cmd_lock:
+                            self.cmd_thrust = 0.0
+                        self.running = False
+                        break
                     time.sleep(0.1)
-                else:
-                    self._set_cam_ok(True)
-                    self._main_read_fail = 0
-                    if self.flip_camera:
-                        frame_high_res = cv2.flip(frame_high_res, 1)
-                    frame = cv2.resize(frame_high_res, (self.processing_width, self.processing_height))
+                    continue
+                self._set_cam_ok(True)
+                self._main_read_fail = 0
+                if self.flip_camera:
+                    frame_high_res = cv2.flip(frame_high_res, 1)
+                frame = cv2.resize(frame_high_res, (self.processing_width, self.processing_height))
 
                 if self.roi_top_y_cutoff > 0:
                     cv2.rectangle(frame, (0, 0), (self.processing_width, self.roi_top_y_cutoff), (0, 0, 0), -1)
@@ -1216,34 +1125,6 @@ class VisionOffboardNavigator:
             self.forwarder.start()
             print(f"MAVLink Forwarder UDP -> {self.config.GCS_IP}:{self.config.GCS_PORT}")
 
-    def _mav_reconnect(self):
-        if getattr(self, '_reconnecting', False) or \
-                time.time() - getattr(self, 'last_mav_retry', 0.0) < 5.0:
-            return
-        self.last_mav_retry = time.time()
-        self._reconnecting = True
-        threading.Thread(target=self._reconnect_worker, daemon=True).start()
-
-    def _reconnect_worker(self):
-        try:
-            m, label = mav_mod.connect(
-                self.config.SERIAL_PORT, self.config.BAUD_RATE,
-                source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)))
-            if m:
-                with self._mav_write_lock:
-                    self.master = m
-                self.mav_link = label
-                self._mav_write("request_streams", lambda: mav_mod.request_streams(m))
-                self._start_mav_forwarder()
-                self.last_hb_rx = time.monotonic()  # B4: watchdog memakai monotonic
-                print(f"Serial reconnected: {label} (tidak auto-arm)")
-                if self.running and self.state == "RUNNING":
-                    # B4/P0-6: jangan arm otomatis; operator harus kirim start lagi.
-                    self.start_requested.clear()
-                    self.state = "READY"
-        finally:
-            self._reconnecting = False
-
     def _ws_command_loop(self):
         """Konsumsi command ber-token dari bus (web.py sudah memvalidasi token)."""
         sub = self.redis_client.pubsub() if self.redis_client else None
@@ -1260,10 +1141,7 @@ class VisionOffboardNavigator:
             if not isinstance(payload, dict):
                 continue
             cmd = payload.get("cmd")
-            if cmd == "start":
-                print("Command START diterima (token valid).")
-                self.start_requested.set()
-            elif cmd == "set_origin":
+            if cmd == "set_origin":
                 lat, lon = payload.get("lat"), payload.get("lon")
                 if lat is not None and lon is not None and self.geofence.gps_ok:
                     self._geofence_origin = (float(lat), float(lon))
@@ -1278,45 +1156,31 @@ class VisionOffboardNavigator:
                 self.running = False
 
     def _open_secondary(self):
-        self._cam_state()
-        self._cap2_retry = time.time()
         if self.cap2 is not None:
             try: self.cap2.release()
             except Exception: pass
             self.cap2 = None
         if getattr(self.config, 'SECONDARY_CAMERA_INDEX', None) is None:
             self.secondary_index = None
-            return  # kamera kedua dimatikan lewat config
+            return
         self.cap2, self.secondary_index = cam_mod.open_camera(
             self.config.SECONDARY_CAMERA_INDEX, self.config.FRAME_WIDTH,
-            self.config.FRAME_HEIGHT, self.config.CAMERA_FPS, exclude=self.camera_index,
-            strict=getattr(self.config, 'CAMERA_STRICT', None),
-            label="CAM 2", env_override=False)
+            self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
+            exclude=self.camera_index, label="CAM 2")
         if self.cap2 is None:
-            # laptop dengan 1 webcam: cukup sekali peringatan, lalu backoff
-            if not getattr(self, '_cap2_warned', False):
-                self._cap2_warned = True
-                print("INFO: kamera ke-2 tidak tersedia; lanjut dengan kamera utama saja.")
-            self._cap2_backoff = min(SECONDARY_BACKOFF_MAX_S,
-                                     max(SECONDARY_BACKOFF_S, self._cap2_backoff * 2.0))
-        else:
-            self._cap2_backoff = SECONDARY_BACKOFF_S
+            print("INFO: kamera kedua tidak terdeteksi; lanjut kamera utama.")
 
     def _update_secondary(self):
-        if getattr(self.config, 'SECONDARY_CAMERA_INDEX', None) is None:
-            return
         if self.cap2 is None:
-            if time.time() - self._cap2_retry > self._cap2_backoff:
-                self._open_secondary()
             return
         ok, frame = self.cap2.read()
         if not ok or frame is None:
-            self._cap2_read_fail += 1
-            if self._cap2_read_fail >= 30:
-                print("Kamera ke-2 putus, reopen...")
-                self._open_secondary()
+            try: self.cap2.release()
+            except Exception: pass
+            self.cap2 = None
+            self.secondary_frame = None
+            print("INFO: kamera kedua terputus.")
             return
-        self._cap2_read_fail = 0
         if self.flip_camera:
             frame = cv2.flip(frame, 1)
         self.secondary_frame = cv2.resize(frame, (320, 180))
@@ -1353,11 +1217,15 @@ class VisionOffboardNavigator:
 
 
 class NavigatorThread(threading.Thread):
-    def __init__(self):
+    def __init__(self, camera_override=None, mavlink_override=None):
         super().__init__(daemon=True, name="navigator")
         self.config = cfg.Config()
-        self.navigator = VisionOffboardNavigator(self.config)
+        self.navigator = VisionOffboardNavigator(
+            self.config, camera_override=camera_override, mavlink_override=mavlink_override)
     def run(self):
-        self.navigator.run()
+        try:
+            self.navigator.run()
+        except Exception as e:
+            print(f"FATAL: navigator error: {e}")
     def stop(self):
         self.navigator.stop()

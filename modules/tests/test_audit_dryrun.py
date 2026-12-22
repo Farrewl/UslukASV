@@ -106,13 +106,11 @@ def _make_navigator(master=None):
     n.failsafe_active = False
     n.last_hb_rx = time.time()
     n._last_hb_tx = 0.0
-    n._reconnecting = False
     n._cleanup_done = False
     n._mav_write_lock = threading.Lock()
     n.forwarder = None
     n.master = master
     n.control_thread = None
-    n.last_mav_retry = time.time()
     n.current_yaw_rad = 0.0
     n._batt_low_since = 0.0
     n._batt_failsafe = False
@@ -121,7 +119,6 @@ def _make_navigator(master=None):
     n.geofence = __import__('modules.navigator_backend', fromlist=['Geofence']).Geofence([])
     n.staleness = __import__('modules.navigator_backend', fromlist=['Staleness']).Staleness()
     n.state = "RUNNING"
-    n.start_requested = threading.Event()
     n._cmd_thread = None
     n.redis_client = None
     n._geofence_origin = None

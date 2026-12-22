@@ -4,7 +4,7 @@ Dokumen ini menjelaskan cara menjalankan dashboard monitoring Aterkia ASV untuk 
 
 ## 1. Akses Dashboard Lokal / LAN
 
-Dashboard Aterkia ASV berjalan di Linux (CachyOS/Arch) dan bersifat **monitor-only statis murni** (tanpa CDN, tanpa dependency eksternal, tanpa font pihak ketiga) dan bekerja sepenuhnya offline di jaringan lokal.
+Dashboard Aterkia ASV berjalan di Linux (CachyOS/Arch) dan Windows 10/11 NUC, bersifat **monitor-only statis murni** (tanpa CDN, tanpa dependency eksternal, tanpa font pihak ketiga) dan bekerja sepenuhnya offline di jaringan lokal.
 
 1. **Dari NUC**:
    Buka browser di NUC: `http://localhost:8080`
@@ -14,7 +14,7 @@ Dashboard Aterkia ASV berjalan di Linux (CachyOS/Arch) dan bersifat **monitor-on
 
 Dashboard akan otomatis tersambung ke WebSocket `ws://<IP-NUC>:8765/` (fallback `:8766`).
 
-## 2. Fitur Control Station (Dark Theme)
+## 2. Fitur Control Station (Neo-Brutalist Light)
 
 - **Top Bar**: Single Arm/Disarm badge, FAULT indicator (muncul saat darurat), Flight Mode, indikator Baterai (V & %), dan Heartbeat latency.
 - **Dual Viewport Kamera**:
@@ -48,18 +48,15 @@ setup.bat      :: sekali saja: .venv + dependency + aterkia_rust.dll
 run.bat
 ```
 
-`run.bat` default `AUTO_START_NGROK=1` dan `ASV_AUTOSTART=1`: satu perintah
-`run.bat` menyalakan ngrok Static Domain ke
-`http://127.0.0.1:8765` lalu menjalankan `main.py`. Bila `ngrok.exe` sudah berjalan,
-auto-start dilewati. Uji tanpa Pixhawk: `set ASV_ALLOW_NO_TELEM=1` lalu `run.bat`.
+`run.bat` langsung menjalankan `main.py` tanpa env flag. Ngrok dijalankan terpisah
+ke `http://127.0.0.1:8765` bila dashboard publik dibutuhkan (lihat bagian 4).
 
 ## 4. Akses Internet via ngrok Static Domain (Opsional)
 
 1. Sekali saja di NUC: `ngrok config add-authtoken <TOKEN>` (dari terminal, tidak disimpan di repo).
-2. Isi `STATIC_TUNNEL_WS_URL = "wss://<domain-statis-ngrok>"` di bagian atas `<script>` `web/index.html`.
-3. Jalankan dengan `TUNNEL_DOMAIN=<domain-statis-ngrok> ./run.sh` (Linux) atau
-   `run.bat` (default `AUTO_START_NGROK=1`, Windows).
-4. Log ngrok: `/tmp/aterkia_ngrok.log` (Linux) atau `%TEMP%\aterkia_ngrok.log` (Windows).
+2. Isi `STATIC_TUNNEL_WS_URL = "wss://gracelyn-inbound-uncontagiously.ngrok-free.dev"` di bagian atas `<script>` `web/index.html`.
+3. Jalankan ngrok terpisah: `ngrok http --url=https://gracelyn-inbound-uncontagiously.ngrok-free.dev 8765`,
+   lalu `./run.sh` (Linux) atau `run.bat` (Windows).
 
 ### Vercel
 

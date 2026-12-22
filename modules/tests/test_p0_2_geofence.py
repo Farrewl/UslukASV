@@ -70,7 +70,6 @@ def test_hysteresis_outside_and_reenter():
 def test_config_polygon_default_empty():
     c = cfg.Config()
     assert c.GEOFENCE_POLYGON_ENU == []
-    assert c.ASV_ALLOW_NO_GEOFENCE is False
 
 
 if __name__ == "__main__":
