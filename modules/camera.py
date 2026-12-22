@@ -1,6 +1,7 @@
 """camera.py — buka kamera USB (V4L2 di Linux, DirectShow/MSMF di Windows)."""
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -148,6 +149,16 @@ def _configure_and_warmup(cap, width, height, fps):
     return False, None
 
 
+def _device_exists(device):
+    if _IS_WIN:
+        return True
+    if isinstance(device, int):
+        return os.path.exists(f"/dev/video{device}")
+    if isinstance(device, str) and device.startswith("/dev/"):
+        return os.path.exists(device)
+    return True
+
+
 def _open_device(device, width, height, fps):
     for backend in _backends():
         cap = None
@@ -178,29 +189,68 @@ def _same_target(a, b):
     return _realpath(a) == _realpath(b)
 
 
+def _device_path(value):
+    if isinstance(value, int):
+        return f"/dev/video{value}"
+    text = str(value)
+    if text.isdigit():
+        return f"/dev/video{int(text)}"
+    return text
+
+
+def is_metadata_companion(target, primary):
+    """True bila target adalah node metadata dari kamera fisik yang sama."""
+    if _IS_WIN or target is None or primary is None:
+        return False
+    by_id = {}
+    try:
+        for name in os.listdir("/dev/v4l/by-id"):
+            rp = _realpath(os.path.join("/dev/v4l/by-id", name))
+            if rp:
+                by_id[rp] = name
+    except OSError:
+        return False
+    t_name = by_id.get(_realpath(_device_path(target)))
+    p_name = by_id.get(_realpath(_device_path(primary)))
+    if not t_name or not p_name or t_name == p_name:
+        return False
+    group = lambda n: re.sub(r"-video-index\d+$", "", n)
+    return group(t_name) == group(p_name)
+
+
 def open_camera(preferred, width=None, height=None, fps=None, exclude=None,
-                lock_exposure=False, lock_wb=False, label="Kamera"):
+                lock_exposure=False, lock_wb=False, label="Kamera", quiet=False):
     """Buka target kamera yang dikonfigurasi; gagal = return (None, None)."""
     _log_devices_once()
     if isinstance(preferred, str) and preferred.isdigit():
         preferred = int(preferred)
     if not isinstance(preferred, (int, str)):
-        print(f"ERROR: {label} target tidak valid: {preferred!r}")
+        if not quiet:
+            print(f"ERROR: {label} target tidak valid: {preferred!r}")
         return None, None
     if _IS_WIN and isinstance(preferred, str):
-        print(f"ERROR: {label} memakai path {preferred}; Windows butuh index numerik.")
+        if not quiet:
+            print(f"ERROR: {label} memakai path {preferred}; Windows butuh index numerik.")
         return None, None
     if _same_target(preferred, exclude):
-        print(f"ERROR: {label} memakai device yang sama dengan kamera utama.")
+        if not quiet:
+            print(f"ERROR: {label} memakai device yang sama dengan kamera utama.")
+        return None, None
+    if is_metadata_companion(preferred, exclude):
+        if not quiet:
+            print(f"INFO: {label} dilewati (node metadata kamera utama).")
+        return None, None
+    if quiet and not _device_exists(preferred):
         return None, None
 
     cap, frame = _open_device(preferred, width, height, fps)
     if cap is None:
-        print(f"ERROR: {label} tidak terdeteksi (target {preferred}).")
-        if _IS_WIN:
-            print("  Periksa kabel USB, Device Manager, dan izin kamera Windows.")
-        else:
-            print("  Periksa /dev/video*, kabel USB, dan izin grup video.")
+        if not quiet:
+            print(f"ERROR: {label} tidak terdeteksi (target {preferred}).")
+            if _IS_WIN:
+                print("  Periksa kabel USB, Device Manager, dan izin kamera Windows.")
+            else:
+                print("  Periksa /dev/video*, kabel USB, dan izin grup video.")
         return None, None
     _apply_v4l2_locks(cap, preferred, lock_exposure, lock_wb)
     print(f"{label} terbuka: {preferred} ({frame.shape[1]}x{frame.shape[0]})")

@@ -27,12 +27,7 @@ def GATE_ORIENTATION_OK(red_cx, green_cx, tol=GATE_ORIENT_LUMINANCE_TOL_PX):
     return d <= tol
 
 class Geofence:
-    """Poligon arena ENU lokal (meter), pur dan dapat diuji tanpa GPS/Pixhawk.
-
-    Origin = fix GPS pertama yang lolos gating; posisi dinyatakan sebagai
-    perpindahan ENU (x=east, y=north) dari origin. Tanpa latch permanen.
-    """
-
+    """Poligon arena ENU lokal (meter), evaluasi di Rust (GeofenceCore)."""
     GPS_MIN_FIX_TYPE = 3
     GPS_MIN_SATS = 6
     GPS_MAX_EPH_M = 2.0
@@ -40,6 +35,7 @@ class Geofence:
 
     def __init__(self, polygon_enu):
         self.polygon_enu = [(float(p[0]), float(p[1])) for p in (polygon_enu or [])]
+        self._core = rc.GeofenceCore(self.polygon_enu)
         self.gps_ok = False
         self.gps_fix_type = 0
         self.gps_sats = 0
@@ -54,92 +50,57 @@ class Geofence:
         self.gps_fix_type = fix_type
         self.gps_sats = sats
         self.gps_eph_m = eph_m
-        self.gps_ok = bool(
-            fix_type >= self.GPS_MIN_FIX_TYPE
-            and sats >= self.GPS_MIN_SATS
-            and (eph_m is None or eph_m <= self.GPS_MAX_EPH_M)
-        )
-
-    def _point_in_polygon(self, x, y):
-        poly = self.polygon_enu
-        n = len(poly)
-        if n < 3:
-            return False
-        inside_flag = False
-        j = n - 1
-        for i in range(n):
-            xi, yi = poly[i]
-            xj, yj = poly[j]
-            if ((yi > y) != (yj > y)) and (
-                x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi
-            ):
-                inside_flag = not inside_flag
-            j = i
-        return inside_flag
+        self._core.set_gps(fix_type, sats, eph_m)
+        self.gps_ok = self._core.gps_ok
 
     def evaluate(self, enu_x, enu_y):
-        """enu_x/enu_y: posisi ENU (meter) dari origin arena (pertama kali valid)."""
-        if not self.gps_ok or len(self.polygon_enu) < 3:
-            self.status = "UNKNOWN"
-            self.inside = False
-            self.outside = False
-            return self.status
-        in_arena = self._point_in_polygon(float(enu_x), float(enu_y))
-        dist = math.hypot(float(enu_x), float(enu_y))
-        if in_arena:
-            self.inside = True
-            self.outside = False
+        self.status = self._core.evaluate(enu_x, enu_y)
+        self.inside = self._core.inside
+        self.outside = self._core.outside
+        if self.outside and self._outside_since is None:
+            self._outside_since = time.monotonic()
+        if self.inside:
             self._outside_since = None
-            self.status = "OK"
-            self._last_in_dist = dist
-        else:
-            if self.inside and dist > self._last_in_dist + self.OUTSIDE_HYSTERESIS_M:
-                self.inside = False
-                self.outside = True
-                self._outside_since = time.monotonic()
-                self.status = "GEOFENCE"
-            elif not self.inside:
-                self.outside = True
-                if self._outside_since is None:
-                    self._outside_since = time.monotonic()
-                self.status = "GEOFENCE"
+            self._last_in_dist = math.hypot(float(enu_x), float(enu_y))
         return self.status
 
-
 class Staleness:
-    """Deteksi frame kamera tua berdasarkan waktu monotonic.
-
-    Dipakai untuk mencegah kapal maju buta saat kamera putus: frame segar
-    di-`mark_frame(True)`, frame gagal memakai umur frame terakhir.
-    """
+    """Umur frame kamera (Rust StalenessCore); cache deteksi tetap tipis di Python."""
     def __init__(self, frame_ttl_s=0.5, cache_ttl_s=0.4):
         self.frame_ttl_s = frame_ttl_s
         self.cache_ttl_s = cache_ttl_s
-        self._last_frame_t = time.monotonic()
-        self.fault = False
+        self._core = rc.StalenessCore(frame_ttl_s, time.monotonic())
         self._logged_fault = False
         self._cache = {}
         self._cache_ts = 0.0
 
+    @property
+    def fault(self):
+        return self._core.fault
+
+    @property
+    def _last_frame_t(self):
+        return self._core.last_frame_t
+
+    @property
+    def last_frame_t(self):
+        return self._core.last_frame_t
+
     def mark_frame(self, valid):
         now = time.monotonic()
-        if valid:
-            self._last_frame_t = now
-            if self.fault:
-                self.fault = False
+        ok = self._core.mark(now, valid)
+        if valid and not self.fault:
+            if self._logged_fault:
                 self._logged_fault = False
                 print("Kamera pulih: keluar CAM_FAULT")
-        if now - self._last_frame_t > self.frame_ttl_s:
-            self.fault = True
-            if not self._logged_fault:
-                self._logged_fault = True
-                print("WARN: kamera mati (CAM_FAULT): thrust=0")
-            return False
-        return True
+        elif self.fault and not self._logged_fault:
+            self._logged_fault = True
+            print("WARN: kamera mati (CAM_FAULT): thrust=0")
+        return bool(ok)
 
     @property
     def is_fresh(self):
-        return (time.monotonic() - self._last_frame_t) <= self.frame_ttl_s
+        return self._core.is_fresh(time.monotonic())
 
     def set_cache(self, detections):
         self._cache = detections
@@ -153,7 +114,6 @@ class Staleness:
     def clear_cache(self):
         self._cache = {}
         self._cache_ts = 0.0
-
 
 class VisionOffboardNavigator:
     def __init__(self, config, camera_override=None, mavlink_override=None):
@@ -197,17 +157,22 @@ class VisionOffboardNavigator:
         self.control_thread = None
         self.photo_thread = None
         self.vision_ok = True
+        self.offboard_ready = False
+        self._retry_stop = threading.Event()
+        self._retry_thread = None
 
         # --- camera recovery ---
         self._main_read_fail = 0
         self.cap2 = None
         self.secondary_frame = None
         self.secondary_index = None
-        # cap dipakai main loop dan thread reopen -> wajib dikunci
+        self.camera_index = None
+        self._cam_missing_logged = False
+        self._mav_missing_logged = False
+        # cap dipakai main loop dan thread retry -> wajib dikunci
         self._cap_lock = threading.Lock()
         self._cam_status_lock = threading.Lock()
         self._cam_ok = False
-        self._cam_reopen_thread = None
 
         # --- telemetry ---
         self.last_attitude_msg = None
@@ -232,8 +197,6 @@ class VisionOffboardNavigator:
         self._single_candidate = None
         self._single_count = 0
         self._single_buoy = False
-        self._temporal = {}
-        self._temporal_max_keys = 512
         self._gate_was_visible = False
         self._gate_passed = False
         self.gates_passed = 0
@@ -250,6 +213,9 @@ class VisionOffboardNavigator:
         # --- control ---
         self.yaw_pid = rc.PID(kp=1.0, ki=0.0, kd=0.05, output_limit=0.8)
         self.ekf = rc.EKF(init_heading=0.0)
+        self._safety = rc.SafetyCore.from_config(self.config)
+        self._mission = rc.MissionCore().configure(self.config)
+        self._tracker_core = None
         self.last_ekf_t = time.monotonic()
         self.forwarder = None
         self.ui_info = {}
@@ -278,14 +244,20 @@ class VisionOffboardNavigator:
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
             lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
             lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False),
-            label="CAM 1")
+            label="CAM 1", quiet=True)
         if self.cap is None:
-            raise RuntimeError("kamera utama tidak terdeteksi")
-        ok, frame = self._read_main()
-        if not ok:
-            self.cap.release()
-            raise RuntimeError("kamera utama tidak mengirim frame")
-        print(f"Warm-up kamera OK, frame {frame.shape[1]}x{frame.shape[0]}")
+            self._cam_missing_logged = True
+            print("INFO: CAM 1 belum terdeteksi; lanjut tanpa feed kamera.")
+        else:
+            ok, frame = self._read_main()
+            if not ok:
+                try: self.cap.release()
+                except Exception: pass
+                self.cap, self.camera_index = None, None
+                self._cam_missing_logged = True
+                print("INFO: CAM 1 belum terdeteksi; lanjut tanpa feed kamera.")
+            else:
+                print(f"Warm-up kamera OK, frame {frame.shape[1]}x{frame.shape[0]}")
         self._open_secondary()
 
         self.processing_width, self.processing_height = 640, 360
@@ -295,16 +267,106 @@ class VisionOffboardNavigator:
         mav_baud = None if mav_mod.is_connection_uri(self.mavlink_target) else self.config.BAUD_RATE
         self.master, mav_label = mav_mod.connect(
             self.mavlink_target, mav_baud,
-            source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)))
+            source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)),
+            quiet=True)
         if self.master is None:
-            if self.cap is not None:
-                self.cap.release()
-            if self.cap2 is not None:
-                self.cap2.release()
-            raise RuntimeError("Pixhawk tidak terdeteksi")
-        self.mav_link = mav_label
+            self._mav_missing_logged = True
+            print("INFO: Pixhawk belum terdeteksi; lanjut tanpa kendali motor.")
+        else:
+            self.mav_link = mav_label
+            self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
+            self._start_mav_forwarder()
+
+    # ============================================================ koneksi ulang
+    def _start_retry(self):
+        if self._retry_thread and self._retry_thread.is_alive():
+            return
+        self._retry_stop.clear()
+        self._retry_thread = threading.Thread(
+            target=self._retry_loop, daemon=True, name="device-retry")
+        self._retry_thread.start()
+
+    def _retry_loop(self):
+        """Cari Pixhawk/CAM 1 yang belum ada, tanpa memblokir loop visi."""
+        while self.running and not self._retry_stop.is_set():
+            if self.master is None:
+                baud = None if mav_mod.is_connection_uri(self.mavlink_target) else self.config.BAUD_RATE
+                master, label = mav_mod.connect(
+                    self.mavlink_target, baud, timeout_s=1.0,
+                    source_system=int(getattr(self.config, 'MAV_SOURCE_SYSTEM', 241)),
+                    quiet=True)
+                if master is not None:
+                    self._attach_master(master, label)
+            if self.cap is None:
+                cap, idx = cam_mod.open_camera(
+                    self.camera_target, self.config.FRAME_WIDTH,
+                    self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
+                    lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
+                    lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False),
+                    label="CAM 1", quiet=True)
+                if cap is not None:
+                    self._attach_camera(cap, idx)
+            self._retry_stop.wait(4.0)
+
+    def _attach_master(self, master, label):
+        self.master = master
+        self.mav_link = label
+        self.last_hb_rx = time.monotonic()
+        self.failsafe_active = False
+        self.offboard_ready = False
+        if getattr(self, "state", "") == "DISCONNECTED":
+            self.state = "WAITING"
         self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
         self._start_mav_forwarder()
+
+    def _clear_telemetry(self):
+        self.last_attitude_msg = None
+        self.current_groundspeed = None
+        self.current_voltage = None
+        self.current_battery_pct = None
+        self.gps_fix = self.gps_sats = self.gps_eph = None
+        self.current_lat = self.current_lon = None
+        self.current_yaw_rad = None
+        self.armed = False
+        self.flight_mode = None
+
+    def _detach_master(self):
+        master = self.master
+        self.master = None
+        self.offboard_ready = False
+        self.mav_link = None
+        if getattr(self, 'forwarder', None):
+            try: self.forwarder.stop()
+            except Exception: pass
+            self.forwarder = None
+        if master is not None:
+            try: master.close()
+            except Exception: pass
+        self._clear_telemetry()
+        self.state = "DISCONNECTED"
+
+    def _attach_camera(self, cap, index):
+        with self._cam_lock():
+            self.cap = cap
+            self.camera_index = index
+        self._main_read_fail = 0
+        self._set_cam_ok(True)
+        self._cam_missing_logged = False
+        print(f"INFO: CAM 1 terhubung: {index}")
+        self._open_secondary()
+
+    def _cam_lock(self):
+        return self._cam_state()
+
+    def _drop_main_camera(self):
+        lock = self._cam_state()
+        with lock:
+            cap = self.cap
+            self.cap = None
+            self.camera_index = None
+        if cap is not None:
+            try: cap.release()
+            except Exception: pass
 
     # ============================================================ MAVLink helpers
     def _mav_write(self, label, fn):
@@ -355,7 +417,7 @@ class VisionOffboardNavigator:
 
     def _prepare_for_offboard(self):
         if not self.master:
-            print("FATAL: Pixhawk tidak terhubung")
+            print("INFO: Pixhawk belum terhubung; OFFBOARD dilewati.")
             return False
         # 45 iterasi @30 Hz = 1.5 d.stream sebelum pindah mode
         for _ in range(45):
@@ -379,7 +441,7 @@ class VisionOffboardNavigator:
             time.sleep(0.05)
         # Diagnosa penolakan pre-arm/OFFBOARD: COMMAND_ACK + STATUSTEXT PX4.
         self._update_telemetry()
-        print(f"FATAL: arm/OFFBOARD gagal "
+        print(f"INFO: arm/OFFBOARD belum aktif "
               f"(armed={self.armed}, mode={self.flight_mode}, "
               f"set_mode_ok={mode_req}, arm_ok={arm_req})")
         ack_names = {getattr(mavutil.mavlink, n): n for n in dir(mavutil.mavlink)
@@ -390,81 +452,146 @@ class VisionOffboardNavigator:
             print(f"  STATUSTEXT: {text}")
         self._prep_acks = None
         self._prep_texts = None
+        if self.armed:
+            self._disarm()
         return False
 
     def _control_loop(self):
         while self.running:
             t0 = time.monotonic()
-            self._update_telemetry()
-
-            # stale-link watchdog 2 s
-            if time.monotonic() - self.last_hb_rx > 2.0 and not self.failsafe_active:
+            if self.master is None:
                 self.failsafe_active = True
-                print("FAILSAFE: telemetri Pixhawk terputus > 2 s")
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
-                self._disarm()
-                # FAULT permanen: tidak ada re-arm otomatis, tunggu command operator.
-                self.state = "FAULT"
-                self.running = False
-                break
-            elif time.monotonic() - self.last_hb_rx <= 2.0 and self.failsafe_active:
+                time.sleep(0.1)
+                continue
+            self._update_telemetry()
+            if self.master is None:
+                with self._cmd_lock:
+                    self.cmd_thrust = 0.0
+                time.sleep(0.05)
+                continue
+
+            try:
+                core = self._update_safety()
+            except Exception as e:
+                print(f"ERROR: SafetyCore gagal: {e}; thrust=0")
+                self.failsafe_active = True
+                with self._cmd_lock:
+                    self.cmd_thrust = 0.0
+                time.sleep(0.1)
+                continue
+            if core.link_age_s > 2.0:
+                if not self.failsafe_active:
+                    self.failsafe_active = True
+                    print("WARN: telemetri Pixhawk terputus > 2 s; kendali motor dinonaktifkan.")
+                    with self._cmd_lock:
+                        self.cmd_thrust = 0.0
+                    self._disarm()
+                    self._detach_master()
+                time.sleep(0.1)
+                continue
+            elif self.failsafe_active:
                 print("Telemetri pulih, failsafe dilepas")
                 self.failsafe_active = False
 
-            # battery hysteresis
-            self._check_battery_failsafe()
+            if not self.offboard_ready:
+                with self._cmd_lock:
+                    self.cmd_thrust = 0.0
+                time.sleep(0.05)
+                continue
 
-            # geofence
+            # SafetyCore tetap jalan walau visi lambat/macet.
+            core.set_running(True)
+            core = self._update_safety()
+
+            # battery hysteresis & geofence tetap memakai helper untuk log,
+            # keputusan akhirnya dari SafetyCore.
+            self._check_battery_failsafe()
             self._check_geofence()
+            core = self._update_safety()
 
             with self._cmd_lock:
                 thrust, yaw = self.cmd_thrust, self.cmd_yaw
-                if self.failsafe_active or self._batt_failsafe or self._geofence_active:
+                if (self.failsafe_active or self._batt_failsafe
+                        or self._geofence_active or core.battery_fault
+                        or core.geofence_outside or (core.fault_mask & 2)):
                     thrust = 0.0
-            # B5: command basi tidak boleh terus menggerakkan thruster.
-            if not self._command_is_fresh():
+            # B5: command basi / frame tua / fault -> gate Rust menutup thrust.
+            if not core.thrust_gate:
                 thrust = 0.0
-            if self.master:
-                if thrust < -0.05:
-                    self._set_attitude_target(0.0, yaw)
-                    self._set_manual_control(thrust, yaw)
-                else:
-                    self._set_attitude_target(thrust, yaw)
-                if t0 - self._last_hb_tx >= 1.0:
-                    self._send_heartbeat()
-                    self._last_hb_tx = t0
+            if thrust < -0.05:
+                self._set_attitude_target(0.0, yaw)
+                self._set_manual_control(thrust, yaw)
+            else:
+                self._set_attitude_target(thrust, yaw)
+            if t0 - self._last_hb_tx >= 1.0:
+                self._send_heartbeat()
+                self._last_hb_tx = t0
             time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - t0)))
 
-    def _command_is_fresh(self):
-        """True bila command misi terakhir masih dalam TTL (detik).
+    def _safety_core(self):
+        core = getattr(self, '_safety', None)
+        if core is None:
+            core = rc.SafetyCore.from_config(self.config)
+            self._safety = core
+        return core
 
-        Loop visi bisa macet (reopen kamera, inferensi lambat). Tanpa TTL,
-        thread kontrol 30 Hz akan terus mengirim thrust terakhir. Basi -> 0.
-        """
-        ttl = float(getattr(self.config, 'CMD_TTL_S', 0.4))
-        return (time.monotonic() - getattr(self, '_last_cmd_t', 0.0)) <= ttl
+    def _mission_core(self):
+        core = getattr(self, '_mission', None)
+        if core is None:
+            core = rc.MissionCore().configure(self.config)
+            self._mission = core
+        return core
+
+    def _safety_inputs(self):
+        st = getattr(self, 'staleness', None)
+        last_frame = st.last_frame_t if st is not None else 0.0
+        last_link = getattr(self, 'last_hb_rx', 0.0) if getattr(self, 'master', None) is not None else 0.0
+        return (time.monotonic(), last_link, last_frame,
+                getattr(self, '_last_cmd_t', 0.0))
+
+    def _update_safety(self):
+        core = self._safety_core()
+        now, last_link, last_frame, last_cmd = self._safety_inputs()
+        core.update(now, last_link, last_frame, last_cmd,
+                    voltage=getattr(self, 'current_voltage', None),
+                    pct=getattr(self, 'current_battery_pct', None),
+                    lat=getattr(self, 'current_lat', None),
+                    lon=getattr(self, 'current_lon', None),
+                    fix_type=getattr(self, 'gps_fix', 0) or 0,
+                    sats=getattr(self, 'gps_sats', 0) or 0,
+                    eph=getattr(self, 'gps_eph', -1.0))
+        return core
+
+    def _command_is_fresh(self):
+        """True bila command misi terakhir masih dalam TTL (Rust SafetyCore)."""
+        core = self._safety_core()
+        now, last_link, last_frame, last_cmd = self._safety_inputs()
+        core.update(now, last_link, last_frame, last_cmd,
+                    voltage=getattr(self, 'current_voltage', None),
+                    pct=getattr(self, 'current_battery_pct', None))
+        return not bool(core.fault_mask & 4)
 
     def _check_battery_failsafe(self):
         v, pct = self.current_voltage, self.current_battery_pct
         if v is None and pct is None:
             return
-        cells = int(getattr(self.config, 'BATT_CELLS', 4))
-        min_cell_v = float(getattr(self.config, 'BATT_MIN_CELL_V', 3.3))
-        min_v = cells * min_cell_v
-        hyst_v = float(getattr(self.config, 'BATT_HYST_V', 0.3))
-        low = (v is not None and v < (min_v if not self._batt_failsafe else min_v + hyst_v)) or \
-              (pct is not None and pct < float(getattr(self.config, 'BATT_MIN_PCT', 20.0)))
-        if low and not self._batt_low_since:
-            self._batt_low_since = time.monotonic()
-        elif not low:
-            self._batt_low_since = 0.0
+        core = self._safety_core()
+        now, last_link, last_frame, last_cmd = self._safety_inputs()
+        core.update(now, last_link, last_frame, last_cmd,
+                    voltage=v, pct=pct,
+                    lat=getattr(self, 'current_lat', None),
+                    lon=getattr(self, 'current_lon', None),
+                    fix_type=getattr(self, 'gps_fix', 0) or 0,
+                    sats=getattr(self, 'gps_sats', 0) or 0,
+                    eph=getattr(self, 'gps_eph', -1.0))
+        if core.battery_fault and not self._batt_failsafe:
+            self._batt_failsafe = True
+            print("FAILSAFE BATERAI: thrust=0 (hold 3 s terpenuhi)")
+        elif not core.battery_fault:
             self._batt_failsafe = False
-        elif low and self._batt_low_since and \
-                time.monotonic() - self._batt_low_since >= getattr(self.config, 'BATTERY_HOLD_S', 3.0):
-            if not self._batt_failsafe:
-                self._batt_failsafe = True
-                print("FAILSAFE BATERAI: thrust=0 (hold 3 s terpenuhi)")
+            self._batt_low_since = 0.0
 
     def _check_geofence(self):
         g = self.geofence
@@ -509,9 +636,7 @@ class VisionOffboardNavigator:
         try:
             msg = self.master.recv_match(blocking=False)
         except Exception:
-            try: self.master.close()
-            except Exception: pass
-            self.master = None
+            self._detach_master()
             return
         while msg:
             if self.forwarder:
@@ -581,9 +706,7 @@ class VisionOffboardNavigator:
             try:
                 msg = self.master.recv_match(blocking=False)
             except Exception:
-                try: self.master.close()
-                except Exception: pass
-                self.master = None
+                self._detach_master()
                 break
 
     def _publish_telemetry(self):
@@ -592,9 +715,11 @@ class VisionOffboardNavigator:
             return
         self._last_telem_t = now
         att = self.last_attitude_msg
-        self.current_nuc_signal_ms = int((now - self.last_hb_rx) * 1000)
+        connected = self.master is not None
+        self.current_nuc_signal_ms = (int((now - self.last_hb_rx) * 1000)
+                                      if connected else None)
         data = {
-            "state": self.current_state,
+            "state": self.current_state if connected else "DISCONNECTED",
             "yaw": None if self.current_yaw_rad is None else math.degrees(self.current_yaw_rad),
             "roll": None if att is None else math.degrees(att.roll),
             "pitch": None if att is None else math.degrees(att.pitch),
@@ -603,8 +728,10 @@ class VisionOffboardNavigator:
             "groundspeed": self.current_groundspeed,
             "gps_fix": self.gps_fix, "gps_sats": self.gps_sats,
             "geofence": self.geofence.status if self.geofence else "UNKNOWN",
-            "fsm_state": getattr(self, 'state', 'UNKNOWN'),
-            "mavlink": self.mav_link, "armed": self.armed, "mode": self.flight_mode,
+            "fsm_state": getattr(self, 'state', 'UNKNOWN') if connected else "DISCONNECTED",
+            "mavlink": self.mav_link if connected else None,
+            "armed": bool(self.armed) if connected else False,
+            "mode": self.flight_mode if connected else None,
             "signal_ms": self.current_nuc_signal_ms,
         }
         if self.redis_client:
@@ -680,8 +807,8 @@ class VisionOffboardNavigator:
             if telem_ok and cam_ok and gf_ok:
                 return True
             if time.monotonic() > deadline:
-                print(f"FATAL: READY timeout {timeout:.0f} s "
-                      f"(telem={telem_ok} cam={cam_ok} gf={gf_ok})")
+                print(f"INFO: READY timeout {timeout:.0f} s "
+                      f"(telem={telem_ok} cam={cam_ok} gf={gf_ok}); lanjut monitor.")
                 return False
             time.sleep(0.05)
         return False
@@ -692,54 +819,53 @@ class VisionOffboardNavigator:
             self._cleanup()
             return
         self.running = True
-        self.last_hb_rx = time.monotonic()
+        self._start_retry()
         if self.redis_client:
             self._cmd_thread = threading.Thread(target=self._ws_command_loop, daemon=True)
             self._cmd_thread.start()
-        self.state = "READY"
-        if not self._wait_ready():
-            self.state = "FAULT"
-            print("FATAL: READY gagal (telemetri/kamera belum valid).")
-            self._cleanup()
-            return
-        self.state = "RUNNING"
-        print("Mempersiapkan mode Offboard...")
-        if not self._prepare_for_offboard():
-            print("FATAL: gagal masuk OFFBOARD/ARM; menolak start.")
-            self.state = "FAULT"
-            self._cleanup()
-            return
+
+        if self.master is not None and self.cap is not None:
+            self.state = "READY"
+            if self._wait_ready():
+                self.state = "RUNNING"
+                print("Mempersiapkan mode Offboard...")
+                if self._prepare_for_offboard():
+                    self.offboard_ready = True
+                else:
+                    self.offboard_ready = False
+                    self.state = "WAITING"
+            else:
+                self.state = "WAITING"
+        else:
+            self.state = "WAITING" if self.master is None else "READY"
+
         self.control_thread = threading.Thread(target=self._control_loop, daemon=True)
         self.control_thread.start()
-
-        wait_start = time.time()
-        while self.running and self.current_yaw_rad is None and (time.time() - wait_start) < 10.0:
-            self._publish_telemetry()
-            self._update_secondary()
-            time.sleep(0.05)
-
         self.last_loop_t = time.time()
         try:
             while self.running:
                 now = time.time()
                 dt = max(0.001, now - self.last_loop_t)
                 self.last_loop_t = now
-                self._publish_telemetry(); self._update_secondary()
+                self._publish_telemetry()
+                self._update_secondary()
                 inst_fps = 1.0 / max(dt, 0.001)
                 self._fps = (self._fps * 0.8 + inst_fps * 0.2) if self._fps > 0 else inst_fps
                 self._fps = min(60.0, self._fps)
 
+                if self.cap is None:
+                    self._set_cam_ok(False)
+                    time.sleep(0.1)
+                    continue
                 ret, frame_high_res = self._read_main()
                 self.staleness.mark_frame(ret)
                 if not ret:
                     self._set_cam_ok(False)
                     self._main_read_fail += 1
                     if self._main_read_fail >= 30:
-                        print("FATAL: kamera utama terputus; keluar.")
-                        with self._cmd_lock:
-                            self.cmd_thrust = 0.0
-                        self.running = False
-                        break
+                        print("INFO: CAM 1 terputus; menunggu kamera.")
+                        self._drop_main_camera()
+                        self._main_read_fail = 0
                     time.sleep(0.1)
                     continue
                 self._set_cam_ok(True)
@@ -774,18 +900,23 @@ class VisionOffboardNavigator:
                     print_status = "CAM_FAULT"
                     self.staleness.clear_cache()
                     self.last_detections = {}
-                elif self.current_state in search_states and \
-                        time.time() - self.state_started_at > getattr(self.config, 'SEARCH_TIMEOUT_S', 30.0):
+                elif (self.current_state in search_states and
+                      time.time() - self.state_started_at >
+                      getattr(self.config, 'SEARCH_TIMEOUT_S', 30.0)):
                     print(f"TIMEOUT state {self.current_state} → netral")
                     thrust = 0.0
                     print_status = "TIMEOUT"
                 else:
-                    thrust, target_yaw, print_status, best_gate, best_box, best_red_box, gate_dist, box_dist, red_dist = \
-                        self._run_fsm(frame, detections, dt, now,
-                                      thrust, target_yaw, print_status,
-                                      best_gate, best_box, best_red_box,
-                                      gate_dist, box_dist, red_dist)
+                    (thrust, target_yaw, print_status, best_gate, best_box,
+                     best_red_box, gate_dist, box_dist, red_dist) = self._run_fsm(
+                        frame, detections, dt, now,
+                        thrust, target_yaw, print_status,
+                        best_gate, best_box, best_red_box,
+                        gate_dist, box_dist, red_dist)
 
+                if self.master is None:
+                    thrust = 0.0
+                    print_status = "WAITING"
                 with self._cmd_lock:
                     self.cmd_thrust = thrust
                     self.cmd_yaw = target_yaw
@@ -820,110 +951,94 @@ class VisionOffboardNavigator:
                 self.redis_client.publish(self.config.MISSION_CHANNEL,
                                           json.dumps({"type": "mission_update", "state_name": state}))
 
+    FSM_STATE_IDS = {
+        "VISION_NAV": 0, "GATE_SEARCH": 1, "APPROACH_BOX_SEARCH": 2,
+        "APPROACH_BOX_ALIGN": 3, "RETREAT": 4, "APPROACH_BLUE_BOX_SEARCH": 5,
+        "APPROACH_BLUE_BOX_ALIGN": 6, "APPROACH_RED_BOX_SEARCH": 7,
+        "APPROACH_RED_BOX_ALIGN": 8, "RED_BOX_DOCKED": 9, "MISSION_COMPLETE": 10,
+    }
+    FSM_ID_STATES = {v: k for k, v in FSM_STATE_IDS.items()}
+    FSM_STATUS = {0: "VISION_NAV", 1: "GATE_SEARCH", 2: "GATE_TRACK",
+                  3: "BUOY_TRACK", 4: "TIMEOUT", 5: "FINISHED"}
+
     def _run_fsm(self, frame, dets, dt, now, thrust, target_yaw, status,
                  gate, box, red_box, gate_dist, box_dist, red_dist):
-        if self.current_state == "VISION_NAV":
+        state_id = self.FSM_STATE_IDS.get(self.current_state, 0)
+        core = self._mission_core()
+        core._cfg.processing_height = float(getattr(self, 'processing_height', 360))
+        core._c.state = state_id
+        gate_single = False
+        gate_err = 0.0
+        box_offset = 0.0
+        box_present = False
+
+        if state_id == 0:
             gate, gate_dist = self._find_best_gate(dets)
+            core.sync_gate_state(self._gate_passed, self._last_gate_pass_t,
+                                 getattr(self, 'gates_passed', 0))
             if gate:
-                if gate[0] is gate[1]:  # single buoy
-                    thrust = self.config.THRUST_VALUE * 0.5
-                    status = "BUOY_TRACK"
+                if gate[0] is gate[1]:
+                    gate_single = True
                 else:
-                    err = self._calculate_yaw_error(gate, gate_dist)
-                    corr = self.yaw_pid.update(err, dt)
-                    # addendum C: gain fuzzy memakai lebar referensi lama agar
-                    # penjadwalan gain tidak bergeser setelah GATE_WIDTH_METERS=2.0
-                    fuzzy_dist = gate_dist * (
-                        self.config.FUZZY_REF_GATE_WIDTH_M / self.config.GATE_WIDTH_METERS)
-                    gain = rc.gate_p_gain(fuzzy_dist, abs(err * self.config.FOCAL_LENGTH_PX))
-                    target_yaw = self._normalize_angle(target_yaw + corr * gain)
-                    thrust = self.config.THRUST_VALUE
-                    status = "GATE_TRACK"
-                    if gate_dist < 2.0 and getattr(self.config, 'MISSION_ENABLED', False) and self._gate_passed:
-                        self._gate_passed = False  # B3: satu gerbang -> satu hitungan
-                        self._set_state_and_publish("APPROACH_BOX_SEARCH")
-            else:
-                target_yaw = self._normalize_angle(target_yaw + math.radians(20) * dt)
-                thrust = self.config.SEARCH_THRUST
-                status = "GATE_SEARCH"
-
-        elif self.current_state == "APPROACH_BOX_SEARCH":
-            box = self._find_best_box(dets, self.config.GREEN_BOX_CLASS_ID)
-            if box: self._set_state_and_publish("APPROACH_BOX_ALIGN")
-            else:
-                target_yaw = self._normalize_angle(target_yaw - math.radians(20) * dt)
-                thrust = self.config.SEARCH_THRUST
-
-        elif self.current_state == "APPROACH_BOX_ALIGN":
+                    gate_err = ((gate[0]['cx'] + gate[1]['cx']) / 2.0
+                                - self.image_center_x)
+        elif state_id in (2, 3):
             box = self._find_best_box(dets, self.config.GREEN_BOX_CLASS_ID)
             if box:
-                box_dist = self._get_distance_to_box(box, self.config.BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
-                err = self._calculate_yaw_error(box, box_dist)
-                corr = self.yaw_pid.update(err, dt)
-                target_yaw = self._normalize_angle(target_yaw + corr)
-                thrust = self.config.ALIGN_THRUST
-                if box_dist < self.config.BOX_APPROACH_DISTANCE_M:
-                    self._request_photo(frame, "green")
-                    self._set_state_and_publish("RETREAT")
-                    self.task_timer = time.time()
-            else: self._set_state_and_publish("APPROACH_BOX_SEARCH")
-
-        elif self.current_state == "RETREAT":
-            thrust = self.config.RETREAT_THRUST
-            if time.time() - self.task_timer > self.config.RETREAT_DURATION_S:
-                self._set_state_and_publish("APPROACH_BLUE_BOX_SEARCH")
-
-        elif self.current_state == "APPROACH_BLUE_BOX_SEARCH":
-            blue = self._detect_objects(frame, self.blue_box_model)
-            box = self._find_best_box(blue, self.config.BLUE_BOX_CLASS_ID, True)
-            if box: self._set_state_and_publish("APPROACH_BLUE_BOX_ALIGN")
-            else:
-                target_yaw = self._normalize_angle(target_yaw + math.radians(20) * dt)
-                thrust = self.config.BLUE_BOX_SEARCH_THRUST
-
-        elif self.current_state == "APPROACH_BLUE_BOX_ALIGN":
+                box_present = True
+                box_dist = self._get_distance_to_box(
+                    box, self.config.BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
+                box_offset = box['cx'] - self.image_center_x
+        elif state_id in (5, 6):
             blue = self._detect_objects(frame, self.blue_box_model)
             box = self._find_best_box(blue, self.config.BLUE_BOX_CLASS_ID, True)
             if box:
-                box_dist = self._get_distance_to_box(box, self.config.BLUE_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
-                err = self._calculate_yaw_error(box, box_dist, self.config.BLUE_BOX_LATERAL_OFFSET_M)
-                corr = self.yaw_pid.update(err, dt)
-                target_yaw = self._normalize_angle(target_yaw + corr)
-                thrust = self.config.BLUE_BOX_ALIGN_THRUST
-                if box_dist < self.config.BLUE_BOX_APPROACH_DISTANCE_M:
-                    self._request_photo(frame, "blue")
-                    self._set_state_and_publish("APPROACH_RED_BOX_SEARCH")
-            else: self._set_state_and_publish("APPROACH_BLUE_BOX_SEARCH")
-
-        elif self.current_state == "APPROACH_RED_BOX_SEARCH":
-            red_box = self._find_best_box(dets, self.config.RED_BOX_CLASS_ID, True)
-            if red_box: self._set_state_and_publish("APPROACH_RED_BOX_ALIGN")
-            else:
-                target_yaw = self._normalize_angle(target_yaw - math.radians(20) * dt)
-                thrust = self.config.SEARCH_THRUST
-
-        elif self.current_state == "APPROACH_RED_BOX_ALIGN":
+                box_present = True
+                box_dist = self._get_distance_to_box(
+                    box, self.config.BLUE_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
+                box_offset = box['cx'] - self.image_center_x
+        elif state_id in (7, 8):
             red_box = self._find_best_box(dets, self.config.RED_BOX_CLASS_ID, True)
             if red_box:
-                red_dist = self._get_distance_to_box(red_box, self.config.RED_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
-                err = self._calculate_yaw_error(red_box, red_dist)
-                corr = self.yaw_pid.update(err, dt)
-                target_yaw = self._normalize_angle(target_yaw + corr)
-                thrust = min(self.config.DOCK_ALIGN_THRUST, 0.25)  # pendekatan akhir pelan
-                if red_dist < self.config.RED_BOX_DOCK_DISTANCE_M:
-                    self._set_state_and_publish("RED_BOX_DOCKED")
-                    self.task_timer = time.time()
-            else: self._set_state_and_publish("APPROACH_RED_BOX_SEARCH")
+                box_present = True
+                red_dist = self._get_distance_to_box(
+                    red_box, self.config.RED_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
+                box_offset = red_box['cx'] - self.image_center_x
 
-        elif self.current_state == "RED_BOX_DOCKED":
-            thrust = 0.05  # stabilisasi kontak lembut
-            if time.time() - self.task_timer > self.config.DOCK_HOLD_DURATION_S:
-                thrust = -0.2  # mundur halus setelah kontak
-                if time.time() - self.task_timer > self.config.DOCK_HOLD_DURATION_S + 1.0:
-                    self._set_state_and_publish("MISSION_COMPLETE")
-
-        elif self.current_state == "MISSION_COMPLETE":
-            thrust = 0.0; status = "FINISHED"
+        # FSM box search hanya butuh ada/tidak; jarak inf tetap dianggap ada.
+        box_in = box_dist
+        if box_present and not (box_dist == box_dist) or (box_present and math.isinf(box_dist)):
+            box_in = 1e6
+        red_in = red_dist
+        if red_box and (math.isinf(red_in) or red_in != red_in):
+            red_in = 1e6
+        try:
+            st, thrust, target_yaw, st_code, photo = core.step(
+                gate_dist if gate else float('inf'), gate_err, gate_single,
+                box_in if box_present else float('inf'), box_offset,
+                red_in if red_box else float('inf'), now, dt, target_yaw)
+        except Exception as e:
+            print(f"ERROR: MissionCore gagal: {e}; thrust=0")
+            return 0.0, 0.0, "RUST_FAULT", gate, box, red_box, gate_dist, box_dist, red_dist
+        if not (math.isfinite(thrust) and math.isfinite(target_yaw)):
+            print("ERROR: MissionCore output non-finite; thrust=0")
+            return 0.0, 0.0, "RUST_FAULT", gate, box, red_box, gate_dist, box_dist, red_dist
+        self._gate_passed = core.gate_passed
+        self._last_gate_pass_t = core.last_gate_pass_t
+        self.gates_passed = core.gates_passed
+        new_state = self.FSM_ID_STATES.get(st, self.current_state)
+        if new_state != self.current_state:
+            self._set_state_and_publish(new_state)
+        if photo == 1:
+            self._request_photo(frame, "green")
+        elif photo == 2:
+            self._request_photo(frame, "blue")
+        if st == 10:
+            status = "FINISHED"
+        elif st == 0:
+            status = self.FSM_STATUS.get(st_code, "VISION_NAV")
+        else:
+            status = new_state
         return thrust, target_yaw, status, gate, box, red_box, gate_dist, box_dist, red_dist
 
     # ============================================================ vision
@@ -959,7 +1074,7 @@ class VisionOffboardNavigator:
         if not model:
             return {}
         results = model(frame, imgsz=self.config.YOLO_INFERENCE_SIZE, conf=self.config.YOLO_CONF)
-        detections = {}
+        raw = []
         for r in results:
             for b in r.boxes:
                 cls = int(b.cls[0])
@@ -967,19 +1082,22 @@ class VisionOffboardNavigator:
                 w, h = x2 - x1, y2 - y1
                 if w < 2 or h < 2 or not (self.config.BOX_ASPECT_MIN <= w / h <= self.config.BOX_ASPECT_MAX):
                     continue
-                conf = float(b.conf[0])
-                key = (cls, x1 // 20, y1 // 20)
-                n = self._temporal.get(key, 0) + 1
-                self._temporal[key] = n
-                if n < getattr(self.config, 'DETECTION_CONFIRM_FRAMES', 2):
-                    continue
-                detections.setdefault(cls, []).append(
-                    {'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
-                     'box': (x1, y1, x2, y2), 'area': w * h, 'conf': conf})
-        # B6: batasi cache konfirmasi temporal agar tidak tumbuh sepanjang misi
-        limit = getattr(self, '_temporal_max_keys', 512)
-        while len(self._temporal) > limit:
-            self._temporal.pop(next(iter(self._temporal)))
+                raw.append(((x1 + x2) / 2.0, (y1 + y2) / 2.0, float(w), float(h),
+                            float(b.conf[0]), cls))
+        tracker = getattr(self, '_tracker_core', None)
+        if tracker is None:
+            tracker = rc.Tracker(
+                confirm_frames=int(getattr(self.config, 'DETECTION_CONFIRM_FRAMES', 2)),
+                max_missed=int(getattr(self.config, 'DETECTION_HOLD_FRAMES', 3)))
+            self._tracker_core = tracker
+        detections = {}
+        for t in tracker.update(raw):
+            x1 = int(t['cx'] - t['w'] / 2.0); y1 = int(t['cy'] - t['h'] / 2.0)
+            x2 = int(t['cx'] + t['w'] / 2.0); y2 = int(t['cy'] + t['h'] / 2.0)
+            detections.setdefault(t['cls'], []).append(
+                {'cx': int(t['cx']), 'cy': int(t['cy']),
+                 'box': (x1, y1, x2, y2), 'area': int(t['w'] * t['h']),
+                 'conf': t['conf']})
         if not detections and self._det_hold < self.config.DETECTION_HOLD_FRAMES:
             self._det_hold += 1
             return self.staleness.get_cache()
@@ -993,42 +1111,29 @@ class VisionOffboardNavigator:
                 if b['area'] >= self.config.MIN_BUOY_AREA_PX]
         greens = [b for b in dets.get(self.config.GREEN_BALL_CLASS_ID, [])
                   if b['area'] >= self.config.MIN_BUOY_AREA_PX]
-
-        single = reds if len(reds) == 1 and not greens else (greens if len(greens) == 1 and not reds else None)
+        core = self._mission_core()
+        core._cfg.processing_height = float(getattr(self, 'processing_height', 360))
+        core.sync_gate_state(getattr(self, '_gate_passed', False),
+                             getattr(self, '_last_gate_pass_t', 0.0),
+                             getattr(self, 'gates_passed', 0))
+        ok, ri, gi, single, dist = core.gate_select(reds, greens, time.time())
+        self._gate_passed = core.gate_passed
+        self._last_gate_pass_t = core.last_gate_pass_t
+        self.gates_passed = core.gates_passed
+        self._single_count = core.single_count
+        self._single_buoy = bool(single)
+        if not ok:
+            if not single:
+                self._single_candidate = None
+                self._single_buoy = False
+                if not reds and not greens:
+                    self._single_count = 0
+            return None, float('inf')
         if single:
-            b = single[0]
-            key = (b['cx'] // 20, b['cy'] // 20, b['area'] // 100)
-            self._single_count = self._single_count + 1 if self._single_candidate == key else 1
-            self._single_candidate = key
-            if self._single_count >= 3:
-                self._single_buoy = True
-                return (b, b), 10.0
-            return None, float('inf')
-        self._single_candidate = None
-        self._single_count = 0
-        self._single_buoy = False
-        if not reds or not greens:
-            return None, float('inf')
-
-        pair, sep = rc.pair_gate_advanced(reds, greens, self.config.GATE_VERTICAL_TOL_PX)
-        if not pair:
-            return None, float('inf')
-        r, g = pair
-        # B2: gerbang valid bila merah di kiri hijau, toleransi silau 30 px
-        # (r.cx - g.cx) bernilai negatif normal, positif kecil hanya untuk silau.
-        if not GATE_ORIENTATION_OK(r['cx'], g['cx']):
-            return None, float('inf')
-        # B3: gate-pass detection dengan hitungan + cooldown
-        if sep > getattr(self.config, 'GATE_PASS_PIXEL_W', 500) or \
-                max(r['cy'], g['cy']) > self.processing_height - 30:
-            now_t = time.time()
-            cooling = (now_t - self._last_gate_pass_t) < \
-                float(getattr(self.config, 'GATE_PASS_COOLDOWN_S', 3.0))
-            if not (self._gate_passed and cooling):
-                self._gate_passed = True
-                self._last_gate_pass_t = now_t
-                self.gates_passed = getattr(self, 'gates_passed', 0) + 1
-        dist = rc.estimate_distance(sep, self.config.GATE_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
+            b = reds[0] if reds else greens[0]
+            self._single_candidate = (b['cx'] // 20, b['cy'] // 20, b['area'] // 100)
+            return (b, b), dist
+        pair = (reds[ri], greens[gi])
         return pair, dist
 
     def _calculate_yaw_error(self, best_obj, distance_m, lateral_offset_m=0.0):
@@ -1160,15 +1265,19 @@ class VisionOffboardNavigator:
             try: self.cap2.release()
             except Exception: pass
             self.cap2 = None
-        if getattr(self.config, 'SECONDARY_CAMERA_INDEX', None) is None:
+        target = getattr(self.config, 'SECONDARY_CAMERA_INDEX', None)
+        if target is None or self.camera_index is None:
+            self.secondary_index = None
+            return
+        if cam_mod.is_metadata_companion(target, self.camera_index):
             self.secondary_index = None
             return
         self.cap2, self.secondary_index = cam_mod.open_camera(
-            self.config.SECONDARY_CAMERA_INDEX, self.config.FRAME_WIDTH,
+            target, self.config.FRAME_WIDTH,
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
-            exclude=self.camera_index, label="CAM 2")
+            exclude=self.camera_index, label="CAM 2", quiet=True)
         if self.cap2 is None:
-            print("INFO: kamera kedua tidak terdeteksi; lanjut kamera utama.")
+            print("INFO: CAM 2 belum terdeteksi; lanjut kamera utama.")
 
     def _update_secondary(self):
         if self.cap2 is None:
@@ -1194,6 +1303,7 @@ class VisionOffboardNavigator:
             return
         self._cleanup_done = True
         self.running = False
+        self._retry_stop.set()
         if self.master:
             for _ in range(5):
                 self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)

@@ -135,13 +135,14 @@ def _wait_autopilot_heartbeat(master, own_system, timeout_s):
     return None
 
 
-def _connect_uri(uri, timeout_s, source_system):
+def _connect_uri(uri, timeout_s, source_system, quiet=False):
     """Koneksi langsung URI MAVLink (UDP/TCP) tanpa scan serial/baud."""
     try:
         master = mavutil.mavlink_connection(uri, source_system=source_system)
     except Exception as e:
         err = f"{uri}: {e}"
-        print(f"ERROR: gagal membuka MAVLink {err}")
+        if not quiet:
+            print(f"ERROR: gagal membuka MAVLink {err}")
         return None, err
     hb = _wait_autopilot_heartbeat(master, source_system, timeout_s)
     if hb is None:
@@ -150,7 +151,8 @@ def _connect_uri(uri, timeout_s, source_system):
         except Exception:
             pass
         err = f"{uri}: tidak ada heartbeat"
-        print(f"ERROR: MAVLink tidak terdeteksi ({err})")
+        if not quiet:
+            print(f"ERROR: MAVLink tidak terdeteksi ({err})")
         return None, err
     tgt_sys = hb.get_srcSystem()
     tgt_comp = hb.get_srcComponent() or 1
@@ -161,10 +163,11 @@ def _connect_uri(uri, timeout_s, source_system):
     return master, uri
 
 
-def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOURCE_SYSTEM):
+def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOURCE_SYSTEM,
+            quiet=False):
     """Coba semua port + baud sampai ada heartbeat. Return (master, label) atau (None, err)."""
     if is_connection_uri(preferred):
-        return _connect_uri(preferred.strip(), timeout_s, source_system)
+        return _connect_uri(preferred.strip(), timeout_s, source_system, quiet=quiet)
     err = "tidak ada port serial"
     for port in list_candidates(preferred):
         for rate in ([baud] if baud else BAUDS):
@@ -178,7 +181,8 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
                     err = (f"{port}@{rate}: izin ditolak. Tambahkan user ke grup serial Linux: "
                            f"sudo usermod -aG uucp $USER (Arch/CachyOS) atau "
                            f"sudo usermod -aG dialout $USER (Ubuntu/Debian), lalu login ulang.")
-                print(f"PERINGATAN: {err}")
+                if not quiet:
+                    print(f"PERINGATAN: {err}")
                 continue
             except Exception as e:
                 err = f"{port}@{rate}: {e}"
@@ -199,7 +203,8 @@ def connect(preferred=None, baud=None, timeout_s=4.0, source_system=MAVLINK_SOUR
             except Exception:
                 pass
             err = f"{port}@{rate}: tidak ada heartbeat"
-    print(f"ERROR: Pixhawk tidak terdeteksi ({err}). Periksa kabel USB dan port serial.")
+    if not quiet:
+        print(f"ERROR: Pixhawk tidak terdeteksi ({err}). Periksa kabel USB dan port serial.")
     return None, err
 
 

@@ -1,7 +1,9 @@
 # ASV Backend
 
-Komputasi kendali (nav math, fuzzy P-gain, PID, mixer, geometri gate/box) dijalankan **Rust** (`modules/rust/src/lib.rs`).
-Python hanya menjembatani kamera, MAVLink, dan web.
+Komputasi kendali (nav math, fuzzy P-gain/PID, mixer, geometri gate/box,
+SafetyCore, MissionCore/FSM, tracker, geofence, staleness) dijalankan **Rust**
+(`modules/rust/src/lib.rs`). Python hanya menjembatani kamera, ONNX mentah,
+MAVLink, dan web.
 
 ## Struktur
 
@@ -13,12 +15,12 @@ setup.bat / run.bat        launcher Windows
 web/                       index.html + profile.webp
 modules/
   scripts/                 cek.py (diagnosa)
-  navigator_backend.py     logika misi (state machine)
+  navigator_backend.py     I/O kamera/MAVLink + glue state machine
   config.py                semua parameter (tuning_params.json untuk nilai runtime)
   camera.py                kamera: V4L2 (Linux) / DirectShow-MSMF (Windows)
   mavlink.py               deteksi port/baud Pixhawk + heartbeat (tty / COM*)
   vision.py                deteksi ONNX via onnxruntime / cv2.dnn
-  rust_core.py             ctypes -> libaterkia_rust.so / aterkia_rust.dll
+  rust_core.py             ctypes -> SafetyCore/MissionCore/Tracker/GeofenceCore
   hub.py                   bus in-process untuk dashboard
   web.py                   WebSocket :8765 + server statis :8080
   tuning_params.json
