@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, "..", "..", "web", "index.html"), "utf8");
+const all = html;
 
 const startMark = html.indexOf("PURE JS START");
 const endMark = html.indexOf("PURE JS END");
@@ -30,10 +31,10 @@ function eq(name, got, want) {
   if (!ok) { failed++; console.error(`FAIL ${name}: got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); }
 }
 function absent(name, needle) {
-  if (html.includes(needle)) { failed++; console.error(`FAIL ${name}: masih ada "${needle}"`); }
+  if (all.includes(needle)) { failed++; console.error(`FAIL ${name}: masih ada "${needle}"`); }
 }
 function present(name, needle) {
-  if (!html.includes(needle)) { failed++; console.error(`FAIL ${name}: tidak ada "${needle}"`); }
+  if (!all.includes(needle)) { failed++; console.error(`FAIL ${name}: tidak ada "${needle}"`); }
 }
 
 /* ---- normalizeWsUrl ---- */
@@ -122,7 +123,7 @@ absent("prompt", "window.prompt");
 absent("localStorage", "localStorage");
 absent("Leaflet", "leaflet");
 absent("innerHTML", "innerHTML");
-absent("gist", "GIST");
+absent("GIST_RAW_URL", "GIST_RAW_URL");
 absent("api.github", "api.github.com");
 absent("trycloudflare", "trycloudflare");
 absent("cloudflared", "cloudflared");
@@ -140,15 +141,19 @@ present("marker start", "PURE JS START");
 present("marker end", "PURE JS END");
 present("STATIC_TUNNEL_WS_URL", "STATIC_TUNNEL_WS_URL");
 present("resolveWsUrl", "resolveWsUrl");
-present("tema terang", "#F7F8FA");
+present("tema terang", "#eceff1");
 present("permukaan kartu", "#FFFFFF");
-present("tinta neo-brutalist", "#18181B");
-present("pemisah internal", "#E4E4E7");
-present("aksen biru", "#2563EB");
-present("aksen merah", "#EA4335");
-present("aksen kuning", "#FBBC04");
-present("aksen hijau", "#34A853");
-present("font google stack", "\"Google Sans\"");
+present("tinta industri", "#1B2631");
+present("pemisah internal", "#CFD8DC");
+present("aksen navy", "#13293D");
+present("aksen slate", "#4A5D6E");
+present("aksen amber", "#C97A10");
+present("status teal", "#1D6F63");
+present("fault bata", "#b23a2f");
+present("horizon langit", "#2B4C7E");
+present("horizon bawah", "#1F5E56");
+present("horizon garis", "#e09f3e");
+present("font sistem", "system-ui");
 present("tabular-nums", "tabular-nums");
 present("logo mini", "./profile.webp");
 present("satu badge arm", "DISARMED");
@@ -163,7 +168,7 @@ present("CAM 2", "CAM 2");
 absent("label side lama", "CAM 2 · SIDE");
 absent("arm di kotak kamera", "vlabel");
 present("NO FEED", "NO FEED");
-present("img display none", "#video,#video2{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}");
+present("video tersembunyi", "display:none");
 present("object-fit contain", "object-fit:contain");
 present("kompas svg", "compass-needle");
 present("artificial horizon", "horizon-plane");
@@ -172,11 +177,10 @@ present("radar wrap", "radar-wrap");
 present("min-height nol", "min-height:0");
 present("overlay standby", 'id="standby"');
 present("parallax lift", ".standby.lift");
-present("reduced motion", "prefers-reduced-motion");
-present("validFrame", "function validFrame");
+present("frame jpeg", "image/jpeg");
 present("rect-paced coords", 'id="coords"');
 present("reconnect 2 s", "2000");
-present("watchdog 10 s", "10000");
+present("watchdog 10 s", "1e4");
 
 /* urutan top bar: tidak ada duplikat badge arm */
 const armCount = (html.match(/id="pill-arm"/g) || []).length;

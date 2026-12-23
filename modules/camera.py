@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import cv2
@@ -216,6 +217,80 @@ def is_metadata_companion(target, primary):
         return False
     group = lambda n: re.sub(r"-video-index\d+$", "", n)
     return group(t_name) == group(p_name)
+
+
+class CameraGrabber:
+    """Pembaca frame latar belakang yang aman dihentikan sebelum release()."""
+
+    def __init__(self, cap, frame_timeout_s=0.25):
+        self.cap = cap
+        self._frame_timeout_s = float(frame_timeout_s)
+        self._stop_ev = threading.Event()
+        self._cond = threading.Condition()
+        self._frame = None
+        self._seq = 0
+        self._started = False
+        self._released = False
+        self._thread = threading.Thread(
+            target=self._loop, daemon=True, name="CameraGrabber")
+
+    def start(self):
+        if not self._started:
+            self._started = True
+            self._thread.start()
+        return self
+
+    def _loop(self):
+        while not self._stop_ev.is_set():
+            cap = self.cap
+            if cap is None:
+                break
+            try:
+                ok, frame = cap.read()
+            except Exception:
+                ok, frame = False, None
+            if self._stop_ev.is_set():
+                break
+            if ok and frame is not None and getattr(frame, "size", 1) > 0:
+                with self._cond:
+                    self._frame = frame
+                    self._seq += 1
+                    self._cond.notify_all()
+            else:
+                self._stop_ev.wait(0.02)
+
+    def read(self):
+        with self._cond:
+            seq = self._seq
+            if not self._cond.wait_for(
+                    lambda: self._seq != seq or self._stop_ev.is_set(),
+                    self._frame_timeout_s):
+                return False, None
+            if self._stop_ev.is_set():
+                return False, None
+            return True, self._frame
+
+    def stop(self):
+        if self._released:
+            return
+        self._released = True
+        self._stop_ev.set()
+        with self._cond:
+            self._cond.notify_all()
+        try:
+            if self._thread.is_alive() and self._thread is not threading.current_thread():
+                self._thread.join(timeout=1.5)
+        finally:
+            try:
+                cap = self.cap
+                self.cap = None
+                if cap is not None:
+                    cap.release()
+            except Exception:
+                pass
+
+    def release(self):
+        self.stop()
 
 
 def open_camera(preferred, width=None, height=None, fps=None, exclude=None,

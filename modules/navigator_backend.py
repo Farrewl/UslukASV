@@ -245,6 +245,7 @@ class VisionOffboardNavigator:
             lock_exposure=getattr(self.config, 'CAMERA_LOCK_EXPOSURE', False),
             lock_wb=getattr(self.config, 'CAMERA_LOCK_WB', False),
             label="CAM 1", quiet=True)
+        self.cap = self._camera_grabber(self.cap)
         if self.cap is None:
             self._cam_missing_logged = True
             print("INFO: CAM 1 belum terdeteksi; lanjut tanpa feed kamera.")
@@ -309,6 +310,10 @@ class VisionOffboardNavigator:
             self._retry_stop.wait(4.0)
 
     def _attach_master(self, master, label):
+        if getattr(self, "_cleanup_done", False):
+            try: master.close()
+            except Exception: pass
+            return
         self.master = master
         self.mav_link = label
         self.last_hb_rx = time.monotonic()
@@ -346,6 +351,11 @@ class VisionOffboardNavigator:
         self.state = "DISCONNECTED"
 
     def _attach_camera(self, cap, index):
+        if getattr(self, "_cleanup_done", False):
+            try: cap.release()
+            except Exception: pass
+            return
+        cap = self._camera_grabber(cap)
         with self._cam_lock():
             self.cap = cap
             self.camera_index = index
@@ -354,6 +364,23 @@ class VisionOffboardNavigator:
         self._cam_missing_logged = False
         print(f"INFO: CAM 1 terhubung: {index}")
         self._open_secondary()
+
+    def _camera_grabber(self, cap):
+        if cap is None or isinstance(cap, cam_mod.CameraGrabber):
+            return cap
+        return cam_mod.CameraGrabber(cap).start()
+
+    def _release_camera(self, cap):
+        if cap is None:
+            return
+        try:
+            stop = getattr(cap, "stop", None)
+            if callable(stop):
+                stop()
+            else:
+                cap.release()
+        except Exception:
+            pass
 
     def _cam_lock(self):
         return self._cam_state()
@@ -364,9 +391,7 @@ class VisionOffboardNavigator:
             cap = self.cap
             self.cap = None
             self.camera_index = None
-        if cap is not None:
-            try: cap.release()
-            except Exception: pass
+        self._release_camera(cap)
 
     # ============================================================ MAVLink helpers
     def _mav_write(self, label, fn):
@@ -1262,8 +1287,7 @@ class VisionOffboardNavigator:
 
     def _open_secondary(self):
         if self.cap2 is not None:
-            try: self.cap2.release()
-            except Exception: pass
+            self._release_camera(self.cap2)
             self.cap2 = None
         target = getattr(self.config, 'SECONDARY_CAMERA_INDEX', None)
         if target is None or self.camera_index is None:
@@ -1276,6 +1300,7 @@ class VisionOffboardNavigator:
             target, self.config.FRAME_WIDTH,
             self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
             exclude=self.camera_index, label="CAM 2", quiet=True)
+        self.cap2 = self._camera_grabber(self.cap2)
         if self.cap2 is None:
             print("INFO: CAM 2 belum terdeteksi; lanjut kamera utama.")
 
@@ -1284,8 +1309,7 @@ class VisionOffboardNavigator:
             return
         ok, frame = self.cap2.read()
         if not ok or frame is None:
-            try: self.cap2.release()
-            except Exception: pass
+            self._release_camera(self.cap2)
             self.cap2 = None
             self.secondary_frame = None
             print("INFO: kamera kedua terputus.")
@@ -1303,12 +1327,29 @@ class VisionOffboardNavigator:
             return
         self._cleanup_done = True
         self.running = False
-        self._retry_stop.set()
+        retry_stop = getattr(self, "_retry_stop", None)
+        if retry_stop is not None:
+            retry_stop.set()
+
+        # Hentikan thread yang bisa memakai kamera sebelum release.
+        for attr, grace in (("control_thread", 2.0), ("_cmd_thread", 1.0),
+                            ("_retry_thread", 2.0)):
+            th = getattr(self, attr, None)
+            if th is not None and th.is_alive() and th is not threading.current_thread():
+                th.join(timeout=grace)
+
         if self.master:
             for _ in range(5):
                 self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
                 time.sleep(0.02)
             self._disarm()
+
+        self._release_camera(getattr(self, 'cap', None))
+        self.cap = None
+        self._release_camera(getattr(self, 'cap2', None))
+        self.cap2 = None
+        self.secondary_frame = None
+
         if getattr(self, 'forwarder', None):
             try: self.forwarder.stop()
             except Exception: pass
@@ -1316,14 +1357,8 @@ class VisionOffboardNavigator:
         if self.master:
             try: self.master.close()
             except Exception: pass
-        if self.cap:
-            try: self.cap.release()
-            except Exception: pass
-        if self.cap2 is not None:
-            try: self.cap2.release()
-            except Exception: pass
-            self.cap2 = None
-        print("Cleanup selesai (thrust=0, disarm, serial ditutup)")
+            self.master = None
+        print("Cleanup selesai (thrust=0, disarm, kamera/serial ditutup)")
 
 
 class NavigatorThread(threading.Thread):
@@ -1337,5 +1372,9 @@ class NavigatorThread(threading.Thread):
             self.navigator.run()
         except Exception as e:
             print(f"FATAL: navigator error: {e}")
+            try:
+                self.navigator._cleanup()
+            except Exception:
+                pass
     def stop(self):
         self.navigator.stop()

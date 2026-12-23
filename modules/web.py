@@ -89,7 +89,7 @@ def _check_command(raw, token, last_cmd_ts, now):
     return data, now
 
 
-def _serve_http():
+def _serve_http(stop_event):
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=_WEB_DIR, **kwargs)
@@ -99,71 +99,84 @@ def _serve_http():
         allow_reuse_address = True
         daemon_threads = True
 
+    server = None
     try:
-        S(("0.0.0.0", WEB_PORT), H).serve_forever()
+        server = S(("0.0.0.0", WEB_PORT), H)
+        server.timeout = 0.2
+        while not stop_event.is_set():
+            server.handle_request()
     except OSError as e:
         print(f"PERINGATAN: dashboard lokal :{WEB_PORT} gagal ({e}).")
+    finally:
+        if server is not None:
+            try:
+                server.server_close()
+            except Exception:
+                pass
 
 
 async def serve():
+    http_stop = threading.Event()
+    threading.Thread(target=_serve_http, args=(http_stop,), daemon=True).start()
     try:
-        import websockets
-    except ImportError:
-        print("PERINGATAN: websockets belum terpasang, dashboard saja yang jalan.")
-        threading.Thread(target=_serve_http, daemon=True).start()
-        await asyncio.sleep(3600)
-        return
-
-    threading.Thread(target=_serve_http, daemon=True).start()
-    bus = hub.get_bus()
-
-    async def handler(ws):
-        loop = asyncio.get_running_loop()
-        sub = _WsSub(loop)
-        bus.add_sub(sub)
-        ws_remote = ws.remote_address
-        last_cmd_ts = 0.0
-
-        async def sender():
-            while True:
-                item = await sub.q.queue.get()
-                if not isinstance(item, dict): continue
-                # whitelist channel
-                if item.get("channel") not in ALLOWED_CHANNELS:
-                    continue
-                data = item.get("data")
-                if data is not None:
-                    await ws.send(data)
-
-        async def receiver():
-            nonlocal last_cmd_ts
-            async for raw in ws:
-                payload, last_cmd_ts = _check_command(raw, ASV_CONTROL_TOKEN,
-                                                      last_cmd_ts, time.monotonic())
-                if payload is not None:
-                    # remove secret field
-                    if isinstance(payload, dict):
-                        payload.pop("token", None)
-                    bus.publish("asv_commands", json.dumps(payload))
-                elif raw:
-                    print(f"WARN: command WS ditolak dari {ws_remote}")
-
-        tasks = {asyncio.create_task(sender()),
-                 asyncio.create_task(receiver())}
         try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for t in tasks:
-                t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            bus.remove_sub(sub)
+            import websockets
+        except ImportError:
+            print("PERINGATAN: websockets belum terpasang, dashboard saja yang jalan.")
+            await asyncio.sleep(3600)
+            return
 
-    for port in (WS_PORT, WS_PORT + 1):
-        try:
-            async with websockets.serve(handler, WS_HOST, port, max_queue=2):
-                print(f"WebSocket  : ws://{WS_HOST}:{port}")
-                print(f"Dashboard  : http://{WS_HOST}:{WEB_PORT}  (statis: web/index.html)")
-                await asyncio.Future()
-            break
-        except OSError as e:
-            print(f"PERINGATAN: WebSocket port {port} gagal bind ({e}), coba port lain.")
+        bus = hub.get_bus()
+
+        async def handler(ws):
+            loop = asyncio.get_running_loop()
+            sub = _WsSub(loop)
+            bus.add_sub(sub)
+            ws_remote = ws.remote_address
+            last_cmd_ts = 0.0
+
+            async def sender():
+                while True:
+                    item = await sub.q.queue.get()
+                    if not isinstance(item, dict): continue
+                    # whitelist channel
+                    if item.get("channel") not in ALLOWED_CHANNELS:
+                        continue
+                    data = item.get("data")
+                    if data is not None:
+                        await ws.send(data)
+
+            async def receiver():
+                nonlocal last_cmd_ts
+                async for raw in ws:
+                    payload, last_cmd_ts = _check_command(raw, ASV_CONTROL_TOKEN,
+                                                          last_cmd_ts, time.monotonic())
+                    if payload is not None:
+                        # remove secret field
+                        if isinstance(payload, dict):
+                            payload.pop("token", None)
+                        bus.publish("asv_commands", json.dumps(payload))
+                    elif raw:
+                        print(f"WARN: command WS ditolak dari {ws_remote}")
+
+            tasks = {asyncio.create_task(sender()),
+                     asyncio.create_task(receiver())}
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in tasks:
+                    t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                bus.remove_sub(sub)
+
+        for port in (WS_PORT, WS_PORT + 1):
+            try:
+                async with websockets.serve(handler, WS_HOST, port, max_queue=2):
+                    print(f"WebSocket  : ws://{WS_HOST}:{port}")
+                    print(f"Dashboard  : http://{WS_HOST}:{WEB_PORT}  (statis: web/index.html)")
+                    await asyncio.Future()
+                break
+            except OSError as e:
+                print(f"PERINGATAN: WebSocket port {port} gagal bind ({e}), coba port lain.")
+    finally:
+        http_stop.set()

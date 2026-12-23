@@ -1,363 +1,130 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>ATERKIA ASV</title>
-<style>
-  :root{
-    --bg:#F7F8FA;--card:#FFFFFF;--ink:#18181B;--muted:#52525B;--sep:#E4E4E7;
-    --blue:#2563EB;--red:#EA4335;--yellow:#FBBC04;--green:#34A853;
-    --font:"Google Sans","Google Sans Text","Product Sans","Roboto",system-ui,-apple-system,"Segoe UI",sans-serif;
-  }
-  *{box-sizing:border-box}
-  [hidden]{display:none !important}
-  html,body{height:100dvh;max-height:100dvh;width:100%;overflow:hidden;margin:0;padding:0}
-  body{
-    display:flex;flex-direction:column;min-height:0;min-width:0;
-    background-color:var(--bg);
-    background-image:radial-gradient(rgba(24,24,27,.045) 1px,transparent 1px);
-    background-size:18px 18px;
-    color:var(--ink);
-    font:400 clamp(12px,.9vw,14px)/1.35 var(--font);
-    -webkit-font-smoothing:antialiased;
-    font-variant-numeric:tabular-nums;
-  }
-  svg text{font-family:var(--font);font-variant-numeric:tabular-nums}
-  .spacer{flex:1 1 auto;min-width:0}
-
-  /* ---------- top bar ---------- */
-  .topbar{position:relative;flex:0 0 46px;height:46px;min-height:0;min-width:0;
-    background:var(--card);border-bottom:2px solid var(--ink);z-index:2;overflow:hidden}
-  .top-strip{position:absolute;left:0;right:0;top:0;height:3px;display:flex}
-  .top-strip i{flex:1 1 0;display:block;height:100%}
-  .top-strip i:nth-child(1){background:var(--blue)}
-  .top-strip i:nth-child(2){background:var(--red)}
-  .top-strip i:nth-child(3){background:var(--yellow)}
-  .top-strip i:nth-child(4){background:var(--green)}
-  .topbar-main{display:flex;align-items:center;gap:clamp(5px,.55vw,8px);
-    height:100%;min-width:0;padding:3px max(13px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left));
-    overflow:hidden}
-
-  #mini-logo,.mini-svg{width:26px;height:26px;flex-shrink:0;display:block;object-fit:contain;
-    border:1.5px solid var(--ink);border-radius:5px;background:var(--card)}
-  .brand{font-size:clamp(12px,1vw,15px);font-weight:800;letter-spacing:-.01em;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex-shrink:1}
-  .kki{flex-shrink:0;transform:rotate(-2deg);background:var(--yellow);color:var(--ink);
-    border:2px solid var(--ink);border-radius:4px;box-shadow:2px 2px 0 var(--ink);
-    padding:2px 6px;font-size:clamp(8px,.68vw,9.5px);font-weight:800;letter-spacing:.05em;
-    text-transform:uppercase;white-space:nowrap}
-
-  .pill{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;
-    padding:3px clamp(5px,.55vw,8px);border:2px solid var(--ink);border-radius:5px;
-    background:var(--card);color:var(--ink);box-shadow:3px 3px 0 var(--ink);
-    font-size:clamp(8.5px,.72vw,10px);font-weight:700;letter-spacing:.04em;
-    text-transform:uppercase;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .pill .dot{width:6px;height:6px;flex-shrink:0;border-radius:50%;background:var(--red);
-    border:1px solid var(--ink)}
-  .pill.connected .dot{background:var(--green)}
-  .pill.disconnected .dot{background:var(--red)}
-  .pill.armed{background:var(--red);color:#FFFFFF}
-  .pill.fault{background:var(--red);color:#FFFFFF}
-  .pill.warn{background:var(--yellow)}
-  .pill .lbl{color:var(--muted)}
-  .pill b{font-weight:800}
-  .pill b.dim{color:var(--muted);font-weight:500}
-
-  /* ---------- layout ---------- */
-  #app{display:flex;flex-direction:column;height:100dvh;max-height:100dvh;width:100%;
-    min-height:0;min-width:0;overflow:hidden;transform:translateY(18px);
-    transition:transform .7s cubic-bezier(.22,1,.36,1),opacity .6s ease}
-  #app.revealed{transform:translateY(0)}
-  .layout{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;
-    display:grid;grid-template-columns:minmax(0,1.52fr) minmax(0,1fr);gap:10px;
-    padding:10px;
-    padding-left:max(10px,env(safe-area-inset-left));
-    padding-right:max(10px,env(safe-area-inset-right));
-    padding-bottom:max(10px,env(safe-area-inset-bottom))}
-  .camcol,.rightcol{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
-
-  /* ---------- kamera ---------- */
-  .vcard{display:flex;flex-direction:column;min-height:0;min-width:0;
-    border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:6px;
-    overflow:hidden;background:var(--card)}
-  .vcard.main{flex:1.55 1 0}
-  .vcard.sec{flex:1 1 0}
-  .vhead{height:26px;flex:0 0 26px;display:flex;align-items:center;justify-content:space-between;
-    padding:0 8px;background:var(--card);border-bottom:1.5px solid var(--ink);
-    font-size:clamp(9px,.75vw,10.5px);font-weight:800;letter-spacing:.05em;
-    text-transform:uppercase;color:var(--ink)}
-  .camname{display:inline-flex;align-items:center;gap:5px}
-  .sq{display:inline-block;width:8px;height:8px;border:1.5px solid var(--ink);border-radius:2px}
-  .sq.blue{background:var(--blue)}
-  .sq.yellow{background:var(--yellow)}
-  .fps{font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.02em}
-  .viewport{position:relative;flex:1 1 auto;min-height:0;min-width:0;background:#111827}
-  .no-feed{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-    color:#9CA3AF;font-size:clamp(10px,.85vw,12px);font-weight:700;letter-spacing:.14em}
-  #video,#video2{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
-
-  /* ---------- kartu kanan ---------- */
-  .card{background:var(--card);border:2px solid var(--ink);border-radius:6px;
-    box-shadow:3px 3px 0 var(--ink);min-width:0;min-height:0}
-
-  .att{flex:0 0 auto;display:flex;align-items:center;justify-content:space-around;
-    gap:clamp(4px,.6vw,10px);padding:clamp(6px,.55vw,9px);overflow:hidden}
-  .gauge{display:block;height:clamp(92px,13.2vh,126px);width:auto;max-width:47%;min-width:0}
-  .gauge.horizon{flex:1 1 0;height:clamp(88px,12.6vh,120px);max-width:51%}
-  .pitch-line{stroke:rgba(255,255,255,.6);stroke-width:1}
-  .svg-dir{font-size:10px;font-weight:800;fill:#18181B}
-  .svg-dim{font-size:9px;font-weight:700;fill:#52525B}
-  .svg-deg{font-size:11px;font-weight:700;fill:#18181B;letter-spacing:.02em}
-
-  .tiles{flex:0 0 auto;min-height:0;min-width:0;overflow:hidden;
-    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;
-    background:var(--sep);border:2px solid var(--ink);border-radius:6px;
-    box-shadow:3px 3px 0 var(--ink)}
-  .tile{background:var(--card);padding:clamp(5px,.5vw,8px) clamp(6px,.6vw,10px);
-    min-width:0;min-height:0}
-  .tile .k{display:block;font-size:clamp(8px,.64vw,9.5px);font-weight:700;
-    letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:1px;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tile .v{display:block;font-size:clamp(12px,1.05vw,15px);font-weight:700;
-    letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-    font-variant-numeric:tabular-nums}
-  .tile .v.dim{color:var(--muted);font-weight:500}
-
-  .thrust{flex:0 0 auto;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
-    align-items:center;gap:10px;padding:clamp(6px,.5vw,8px) clamp(8px,.75vw,11px)}
-  .thrust .k{font-size:clamp(8.5px,.68vw,10px);font-weight:700;letter-spacing:.05em;
-    text-transform:uppercase;color:var(--muted);white-space:nowrap}
-  .bar{position:relative;height:12px;min-width:0;background:#F4F4F5;
-    border:1.5px solid var(--ink);border-radius:3px;overflow:hidden}
-  .bar-zero{position:absolute;left:50%;top:0;width:2px;height:100%;background:var(--ink);
-    transform:translateX(-50%);z-index:2}
-  .bar>div{position:absolute;top:0;left:50%;height:100%;width:0;background:var(--green);
-    transition:width .12s linear,background .12s linear}
-  .thrust .v{font-size:clamp(12px,1.05vw,15px);font-weight:700;min-width:44px;
-    text-align:right;font-variant-numeric:tabular-nums}
-  .thrust .v.dim{color:var(--muted);font-weight:500}
-
-  .radar{flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-  .radar-wrap{position:relative;flex:1 1 auto;min-height:0;min-width:0;background:var(--card)}
-  canvas#track{position:absolute;inset:0;width:100%;height:100%;display:block}
-  #coords{flex:0 0 auto;font-size:clamp(9px,.74vw,10.5px);font-weight:700;color:var(--muted);
-    text-align:center;padding:4px 6px;border-top:1px solid var(--sep);letter-spacing:.03em;
-    font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-  /* ---------- standby overlay ---------- */
-  .standby{position:fixed;inset:0;z-index:50;height:100dvh;max-height:100dvh;width:100%;
-    overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;
-    visibility:visible;pointer-events:auto}
-  .sb-bg{position:absolute;inset:0;pointer-events:none;
-    background-color:var(--bg);
-    background-image:radial-gradient(rgba(24,24,27,.06) 1.2px,transparent 1.2px),
-      linear-gradient(rgba(24,24,27,.035) 1px,transparent 1px),
-      linear-gradient(90deg,rgba(24,24,27,.035) 1px,transparent 1px);
-    background-size:20px 20px,20px 20px,20px 20px;
-    transition:transform .8s cubic-bezier(.22,1,.36,1),opacity .8s ease}
-  .sb-inner{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;
-    gap:clamp(10px,1.5vh,16px);padding:20px;min-width:0;min-height:0;
-    transition:transform .65s cubic-bezier(.22,1,.36,1),opacity .55s ease;will-change:transform}
-  .px-deco{position:absolute;z-index:1;display:grid;grid-template-columns:repeat(2,auto);
-    gap:5px;pointer-events:none;
-    transition:transform .75s cubic-bezier(.22,1,.36,1),opacity .65s ease}
-  .px-deco.tl{top:clamp(14px,4vh,34px);left:clamp(14px,4vw,36px)}
-  .px-deco.br{bottom:clamp(14px,4vh,34px);right:clamp(14px,4vw,36px)}
-  .px-deco i{display:block;width:clamp(10px,1.5vw,16px);height:clamp(10px,1.5vw,16px);
-    border:2px solid var(--ink);border-radius:2px}
-  .px-deco i:nth-child(1){background:var(--blue)}
-  .px-deco i:nth-child(2){background:var(--yellow);transform:translateY(4px)}
-  .px-deco i:nth-child(3){background:var(--red);transform:translateY(-2px)}
-  .px-deco i:nth-child(4){background:var(--green);transform:translateY(2px)}
-
-  .sb-kicker{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
-  .lt{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:20px;
-    padding:0 3px;border:1.5px solid var(--ink);border-radius:4px;background:var(--card);
-    box-shadow:2px 2px 0 var(--ink);font-size:clamp(9px,.78vw,11px);font-weight:800;
-    letter-spacing:.04em}
-  .sb-kicker .dot-sep{font-weight:800;color:var(--muted);padding:0 2px}
-  .sb-logo{border:2px solid var(--ink);box-shadow:5px 5px 0 var(--ink);border-radius:8px;
-    max-width:clamp(132px,18vw,196px);background:var(--card);
-    padding:clamp(6px,.9vw,10px);display:flex;align-items:center;justify-content:center}
-  .sb-logo img{display:block;width:100%;height:auto;max-width:100%;object-fit:contain}
-  .sb-logo svg{display:block;width:clamp(104px,15vw,168px);height:auto}
-  .sb-banner{transform:rotate(-1.5deg);background:var(--blue);color:#FFFFFF;
-    border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:5px;
-    padding:clamp(5px,.7vw,8px) clamp(14px,2vw,22px);min-width:clamp(190px,22vw,260px);
-    text-align:center;font-size:clamp(16px,2.2vw,26px);font-weight:800;letter-spacing:.06em;
-    text-transform:uppercase;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .sb-status{display:inline-flex;align-items:center;justify-content:center;gap:7px;
-    min-width:168px;padding:4px 10px;border:2px solid var(--ink);border-radius:5px;
-    background:var(--card);box-shadow:2px 2px 0 var(--ink);
-    font-size:clamp(10px,.82vw,12px);font-weight:800;letter-spacing:.12em;
-    text-transform:uppercase;font-variant-numeric:tabular-nums}
-  #sb-dot{width:9px;height:9px;flex-shrink:0;border:1.5px solid var(--ink);border-radius:50%;
-    background:var(--red)}
-  .standby[data-state="connecting"] #sb-dot{background:var(--yellow);animation:pulse 1s ease-in-out infinite}
-  .standby[data-state="connected"] #sb-dot{background:var(--green)}
-  .standby[data-state="disconnected"] #sb-dot{background:var(--red)}
-  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-
-  .standby.lift .sb-inner{transform:translateY(-115%);opacity:0}
-  .standby.lift .px-deco{transform:translateY(-80px) rotate(-2deg);opacity:0}
-  .standby.lift .sb-bg{transform:translateY(-12%);opacity:0}
-  .standby.done{visibility:hidden;pointer-events:none}
-
-  /* ---------- responsif: kamera di atas, instrumen di bawah ---------- */
-  @media (max-width:900px){
-    .kki{display:none}
-    .topbar-main{gap:4px;padding-right:max(10px,env(safe-area-inset-right))}
-    .pill{padding:2px 5px;box-shadow:2px 2px 0 var(--ink)}
-    .brand{font-size:11px}
-    .layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1.02fr) minmax(0,1fr);
-      gap:8px;padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
-    .camcol{gap:8px}
-    .rightcol{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-      grid-template-rows:auto auto minmax(0,1fr);gap:8px}
-    .att{grid-column:1;grid-row:1;padding:4px}
-    .gauge{height:clamp(68px,10vh,94px)}
-    .gauge.horizon{height:clamp(64px,9.6vh,90px)}
-    .tiles{grid-column:2;grid-row:1 / span 2}
-    .thrust{grid-column:1;grid-row:2;gap:6px;padding:4px 7px}
-    .radar{grid-column:1 / -1;grid-row:3}
-    #coords{padding:3px 4px}
-  }
-  @media (max-width:480px){
-    .brand{font-size:10px;letter-spacing:-.02em}
-    .pill{font-size:8px;padding:2px 4px;gap:3px}
-  }
-  @media (prefers-reduced-motion:reduce){
-    .sb-inner,.px-deco,.sb-bg,#app,.bar>div{transition:none !important}
-    .standby[data-state="connecting"] #sb-dot{animation:none}
-  }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ATERKIA ASV</title>
+  <style>:root{--bg:#eceff1;--card:#fff;--ink:#1b2631;--muted:#4a5d6e;--sep:#cfd8dc;--navy:#13293d;--amber:#c97a10;--teal:#1d6f63;--brick:#b23a2f;--sky:#2b4c7e;--ground:#1f5e56;--horizon:#e09f3e;--font:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}*{box-sizing:border-box}[hidden]{display:none!important}html,body{overflow:hidden;width:100%;height:100dvh;max-height:100dvh;margin:0;padding:0}body{display:flex;background:var(--bg);color:var(--ink);font:400 clamp(12px,.9vw,14px)/1.35 var(--font);font-variant-numeric:tabular-nums;flex-direction:column;min-width:0;min-height:0}svg text{font-family:var(--font);font-variant-numeric:tabular-nums}.spacer{flex:1}#app{display:flex;overflow:hidden;flex-direction:column;width:100%;min-width:0;height:100dvh;min-height:0;max-height:100dvh}.topbar{overflow:hidden;background:var(--card);border-bottom:2px solid var(--ink);z-index:2;flex:0 0 46px;height:46px;min-height:0}.topbar-main{display:flex;overflow:hidden;padding:0 max(13px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left));align-items: center;gap:6px;min-width:0;height:100%}#mini-logo{display:block;object-fit:contain;background:var(--card);border:1.5px solid var(--ink);flex-shrink:0;width:26px;height:26px}.brand{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;font-size:clamp(12px,1vw,15px);font-weight:800}.kki{white-space:nowrap;color:var(--ink);background:var(--amber);border:2px solid var(--ink);flex-shrink:0;padding:2px 6px;font-size:9px;font-weight:800;}.pill{display:inline-flex;white-space:nowrap;color:var(--ink);background:var(--card);border:2px solid var(--ink);flex-shrink:0;align-items: center;gap:5px;padding:3px 7px;font-size:10px;font-weight:700}.pill .dot{background:var(--brick);border:1px solid var(--ink);flex-shrink:0;width:6px;height:6px}.pill.connected .dot{background:var(--teal)}.pill.armed,.pill.fault{background:var(--brick);color:#fff}.pill.warn{background:var(--amber)}.pill .lbl{color:var(--muted)}.pill b{font-weight:800}.pill b.dim{color:var(--muted);font-weight:500}.layout{display:grid;grid-template-columns:minmax(0,1.52fr) minmax(0,1fr);overflow:hidden;padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));flex:auto;gap:10px;min-width:0;min-height:0}.camcol,.rightcol{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}.vcard{display:flex;overflow:hidden;background:var(--card);border:2px solid var(--ink);flex-direction:column;min-width:0;min-height:0}.vcard.main{flex:1.55 1 0}.vcard.sec{flex:1 1 0}.vhead{display:flex;text-transform:uppercase;border-bottom:1.5px solid var(--ink);flex:0 0 26px;justify-content:space-between;align-items: center;height:26px;padding:0 8px;font-size:10px;font-weight:800}.camname{display:inline-flex;align-items: center;gap:5px}.sq{display:inline-block;border:1.5px solid var(--ink);width:8px;height:8px}.sq.blue{background:var(--navy)}.sq.yellow{background:var(--amber)}.fps{color:var(--muted);font-weight:600}.viewport{position:relative;background:var(--navy);flex:auto;min-width:0;min-height:0}.no-feed{position:absolute;display:flex;color:#8fa3b4;letter-spacing:.14em;justify-content:center;align-items: center;font-size:11px;font-weight:700;inset:0}#video,#video2{position:absolute;display:none;object-fit:contain;width:100%;height:100%;inset:0}.card{background:var(--card);border:2px solid var(--ink);min-width:0;min-height:0}.att{display:grid;grid-template-columns:1fr 1fr;overflow:hidden;flex:none;place-items: center stretch;gap:8px;min-height:0;padding:8px}.gauge,.gauge.horizon{display:block;width:100%;min-width:0;height:clamp(110px,16.5vh,172px)}.pitch-line{stroke:#eceff1;stroke-width:1}.svg-dir{fill:var(--ink);font-size:10px;font-weight:800}.svg-dim{fill:var(--muted);font-size:9px;font-weight:700}.svg-deg{fill:var(--ink);letter-spacing:.02em;font-size:11px;font-weight:700}.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:hidden;background:var(--sep);border:2px solid var(--ink);flex:none;gap:1px;min-width:0;min-height:0}.tile{background:var(--card);min-width:0;min-height:0;padding:6px 8px}.tile .k{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);margin-bottom:1px;font-size:9px;font-weight:700}.tile .v{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums;font-size:clamp(12px,1.05vw,15px);font-weight:700}.tile .v.dim{color:var(--muted);font-weight:500}.thrust{display:grid;grid-template-columns:auto minmax(0,1fr) auto;flex:none;align-items: center;gap:10px;padding:7px 10px}.thrust .k{white-space:nowrap;color:var(--muted);font-size:10px;font-weight:700}.bar{position:relative;overflow:hidden;border:1.5px solid var(--ink);background:#cfd8dc;min-width:0;height:12px}.bar-zero{position:absolute;z-index:2;background:var(--ink);width:2px;height:100%;top:0;left:50%;transform:translate(-50%)}.bar>div{position:absolute;background:var(--teal);width:0;height:100%;top:0;left:50%}.thrust .v{text-align:right;min-width:44px;font-size:clamp(12px,1.05vw,15px);font-weight:700}.thrust .v.dim{color:var(--muted);font-weight:500}.radar{display:flex;overflow:hidden;flex-direction:column;flex:auto;min-width:0;min-height:0}.radar-wrap{position:relative;background:var(--card);flex:auto;min-width:0;min-height:0}canvas#track{position:absolute;display:block;width:100%;height:100%;inset:0}#coords{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:center;color:var(--muted);border-top:1px solid var(--sep);flex:none;padding:4px 6px;font-size:10px;font-weight:700}.standby{position:fixed;z-index:50;display:flex;overflow:hidden;background:var(--bg);justify-content:center;align-items: center;width:100%;height:100dvh;max-height:100dvh;inset:0}.sb-inner{display:flex;background:var(--card);border:2px solid var(--ink);flex-direction:column;align-items: center;gap:10px;padding:22px 32px}.sb-banner{letter-spacing:.08em;color:var(--ink);font-size:18px;font-weight:800}.sb-status{display:inline-flex;letter-spacing:.06em;color:var(--muted);align-items: center;gap:7px;font-size:11px;font-weight:700}#sb-dot{background:var(--brick);border:1.5px solid var(--ink);border-radius:50%;width:9px;height:9px}.standby[data-state=connecting] #sb-dot{background:var(--amber)}.standby[data-state=connected] #sb-dot{background:var(--teal)}.standby.lift .sb-inner{opacity:0;transform:translateY(-115%)}.standby.done{visibility:hidden;pointer-events:none}@media(max-width:900px){.kki{display:none}.layout{grid-template-columns:1fr}.rightcol{display:grid;grid-template-columns:1fr 1fr;gap:8px}}</style>
 </head>
 <body>
-
-<div id="app">
-  <header class="topbar">
-    <div class="top-strip" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-    <div class="topbar-main">
-      <img id="mini-logo" src="./profile.webp" alt="Aterkia">
-      <span class="brand">ATERKIA ASV</span>
-      <span class="kki">KKI 2026</span>
-      <span class="pill disconnected" id="pill-conn"><i class="dot"></i><span id="conn-text">DISCONNECTED</span></span>
-      <span class="pill" id="pill-arm"><b id="arm-text">DISARMED</b></span>
-      <span class="pill fault" id="pill-fault" hidden>FAULT</span>
-      <span class="pill" id="pill-mode" hidden><span id="mode-text"></span></span>
-      <span class="spacer"></span>
-      <span class="pill" id="pill-batt"><span class="lbl">BATT</span><b id="batt-text">—</b></span>
-      <span class="pill" id="pill-hb">HB —</span>
-    </div>
-  </header>
-
-  <main class="layout">
-    <section class="camcol">
-      <div class="vcard main">
-        <div class="vhead"><span class="camname"><i class="sq blue"></i>CAM 1</span><span class="fps" id="fps1">— FPS</span></div>
-        <div class="viewport">
-          <span class="no-feed" id="empty1">NO FEED</span>
-          <img id="video" alt="">
-        </div>
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-main">
+        <img id="mini-logo" src="./profile.webp" alt="Aterkia">
+        <span class="brand">ATERKIA ASV</span>
+        <span class="kki">KKI 2026</span>
+        <span class="pill disconnected" id="pill-conn"><i class="dot"></i><span id="conn-text">DISCONNECTED</span></span>
+        <span class="pill" id="pill-arm"><b id="arm-text">DISARMED</b></span>
+        <span class="pill fault" id="pill-fault" hidden>FAULT</span>
+        <span class="pill" id="pill-mode" hidden><span id="mode-text"></span></span>
+        <span class="spacer"></span>
+        <span class="pill" id="pill-batt"><span class="lbl">BATT</span><b id="batt-text">—</b></span>
+        <span class="pill" id="pill-hb">HB —</span>
       </div>
-      <div class="vcard sec">
-        <div class="vhead"><span class="camname"><i class="sq yellow"></i>CAM 2</span><span class="fps" id="fps2">— FPS</span></div>
-        <div class="viewport">
-          <span class="no-feed" id="empty2">NO FEED</span>
-          <img id="video2" alt="">
-        </div>
-      </div>
-    </section>
+    </header>
 
-    <section class="rightcol">
-      <div class="card att">
-        <svg class="gauge compass" viewBox="0 0 120 150" aria-label="Kompas">
-          <circle cx="60" cy="62" r="46" fill="#FFFFFF" stroke="#18181B" stroke-width="2"/>
-          <circle cx="60" cy="62" r="37" fill="none" stroke="#E4E4E7" stroke-width="1"/>
-          <g id="compass-ticks" stroke="#18181B" stroke-width="1.2"></g>
-          <g id="compass-needle">
-            <path d="M60 24 L65.5 62 L60 70 L54.5 62 Z" fill="#2563EB"/>
-            <path d="M60 100 L54.5 62 L60 54 L65.5 62 Z" fill="#52525B"/>
-          </g>
-          <circle cx="60" cy="62" r="2.8" fill="#18181B"/>
-          <text x="60" y="12" text-anchor="middle" class="svg-dir">N</text>
-          <text x="60" y="122" text-anchor="middle" class="svg-dim">S</text>
-          <text x="7" y="66" class="svg-dir">W</text>
-          <text x="113" y="66" text-anchor="end" class="svg-dir">E</text>
-          <text id="compass-deg" x="60" y="144" text-anchor="middle" class="svg-deg">—°</text>
-        </svg>
-        <svg class="gauge horizon" viewBox="0 0 200 140" aria-label="Artificial horizon">
-          <defs><clipPath id="hc"><rect x="0" y="0" width="200" height="140" rx="4"/></clipPath></defs>
-          <g clip-path="url(#hc)">
-            <rect x="0" y="0" width="200" height="140" fill="#3B82F6"/>
-            <g id="horizon-plane">
-              <rect x="-200" y="70" width="600" height="300" fill="#22C55E"/>
-              <line class="pitch-line" x1="70" y1="48" x2="130" y2="48"/>
-              <line class="pitch-line" x1="80" y1="59" x2="120" y2="59"/>
-              <line class="pitch-line" x1="80" y1="81" x2="120" y2="81"/>
-              <line class="pitch-line" x1="70" y1="92" x2="130" y2="92"/>
-              <line x1="-200" y1="70" x2="400" y2="70" stroke="rgba(255,255,255,.8)" stroke-width="1.5"/>
+    <main class="layout">
+      <section class="camcol">
+        <div class="vcard main">
+          <div class="vhead">
+            <span class="camname"><i class="sq blue"></i>CAM 1</span>
+            <span class="fps" id="fps1">— FPS</span>
+          </div>
+          <div class="viewport">
+            <span class="no-feed" id="empty1">NO FEED</span>
+            <img id="video" alt="">
+          </div>
+        </div>
+        <div class="vcard sec">
+          <div class="vhead">
+            <span class="camname"><i class="sq yellow"></i>CAM 2</span>
+            <span class="fps" id="fps2">— FPS</span>
+          </div>
+          <div class="viewport">
+            <span class="no-feed" id="empty2">NO FEED</span>
+            <img id="video2" alt="">
+          </div>
+        </div>
+      </section>
+
+      <section class="rightcol">
+        <div class="card att">
+          <svg class="gauge compass" viewBox="0 0 120 150" aria-label="Yaw">
+            <circle cx="60" cy="62" r="46" fill="#FFFFFF" stroke="#1B2631" stroke-width="2"/>
+            <circle cx="60" cy="62" r="37" fill="none" stroke="#CFD8DC" stroke-width="1"/>
+            <g id="compass-ticks" stroke="#1B2631" stroke-width="1.2"></g>
+            <g id="compass-needle">
+              <path d="M60 24 L65.5 62 L60 70 L54.5 62 Z" fill="#13293D"/>
+              <path d="M60 100 L54.5 62 L60 54 L65.5 62 Z" fill="#4A5D6E"/>
             </g>
-            <line x1="64" y1="70" x2="136" y2="70" stroke="#FBBC04" stroke-width="2"/>
-            <circle cx="100" cy="70" r="2.4" fill="#18181B"/>
-          </g>
-          <rect x="0" y="0" width="200" height="140" rx="4" fill="none" stroke="#18181B" stroke-width="2"/>
-          <rect x="5" y="112" width="98" height="22" rx="3" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
-          <text id="att-deg" x="11" y="127" class="svg-deg" xml:space="preserve">R —°  P —°</text>
-        </svg>
-      </div>
+            <circle cx="60" cy="62" r="2.8" fill="#1B2631"/>
+            <text x="60" y="12" text-anchor="middle" class="svg-dir">N</text>
+            <text x="60" y="122" text-anchor="middle" class="svg-dim">S</text>
+            <text x="7" y="66" class="svg-dir">W</text>
+            <text x="113" y="66" text-anchor="end" class="svg-dir">E</text>
+            <text id="compass-deg" x="60" y="144" text-anchor="middle" class="svg-deg">—°</text>
+          </svg>
 
-      <div class="tiles">
-        <div class="tile"><span class="k">Heading</span><span class="v dim" id="t-yaw">—</span></div>
-        <div class="tile"><span class="k">Speed</span><span class="v dim" id="t-speed">—</span></div>
-        <div class="tile"><span class="k">Gate Err</span><span class="v dim" id="t-gerr">—</span></div>
-        <div class="tile"><span class="k">Gate Dist</span><span class="v dim" id="t-gdist">—</span></div>
-        <div class="tile"><span class="k">Box/Dock</span><span class="v dim" id="t-bdist">—</span></div>
-        <div class="tile"><span class="k">GPS</span><span class="v dim" id="t-gps">—</span></div>
-        <div class="tile"><span class="k">Geofence</span><span class="v dim" id="t-gf">—</span></div>
-        <div class="tile"><span class="k">Tracks</span><span class="v dim" id="t-tracks">—</span></div>
-        <div class="tile"><span class="k">Gate N</span><span class="v dim" id="t-gate-n">—</span></div>
-      </div>
+          <svg class="gauge horizon" viewBox="0 0 200 140" aria-label="Roll/Pitch">
+            <defs>
+              <clipPath id="hc"><rect x="0" y="0" width="200" height="140" rx="4"/></clipPath>
+            </defs>
+            <g clip-path="url(#hc)">
+              <rect x="0" y="0" width="200" height="140" fill="#2B4C7E"/>
+              <g id="horizon-plane">
+                <rect x="-200" y="70" width="600" height="300" fill="#1F5E56"/>
+                <line class="pitch-line" x1="70" y1="48" x2="130" y2="48"/>
+                <line class="pitch-line" x1="80" y1="59" x2="120" y2="59"/>
+                <line class="pitch-line" x1="80" y1="81" x2="120" y2="81"/>
+                <line class="pitch-line" x1="70" y1="92" x2="130" y2="92"/>
+                <line x1="-200" y1="70" x2="400" y2="70" stroke="rgba(255,255,255,.8)" stroke-width="1.5"/>
+              </g>
+              <line x1="64" y1="70" x2="136" y2="70" stroke="#C97A10" stroke-width="2"/>
+              <circle cx="100" cy="70" r="2.4" fill="#1B2631"/>
+            </g>
+            <rect x="0" y="0" width="200" height="140" rx="4" fill="none" stroke="#1B2631" stroke-width="2"/>
+            <rect x="5" y="112" width="110" height="22" rx="3" fill="#FFFFFF" stroke="#1B2631" stroke-width="1.5"/>
+            <text id="att-deg" x="11" y="127" class="svg-deg">R —° P —°</text>
+          </svg>
+        </div>
 
-      <div class="card thrust">
-        <span class="k">Thrust</span>
-        <div class="bar"><span class="bar-zero"></span><div id="bar-thrust"></div></div>
-        <span class="v dim" id="t-thrust">—</span>
-      </div>
+        <div class="tiles">
+          <div class="tile"><span class="k">Heading</span><span class="v dim" id="t-yaw">—</span></div>
+          <div class="tile"><span class="k">Speed</span><span class="v dim" id="t-speed">—</span></div>
+          <div class="tile"><span class="k">Gate Err</span><span class="v dim" id="t-gerr">—</span></div>
+          <div class="tile"><span class="k">Gate Dist</span><span class="v dim" id="t-gdist">—</span></div>
+          <div class="tile"><span class="k">Box/Dock</span><span class="v dim" id="t-bdist">—</span></div>
+          <div class="tile"><span class="k">GPS</span><span class="v dim" id="t-gps">—</span></div>
+          <div class="tile"><span class="k">Geofence</span><span class="v dim" id="t-gf">—</span></div>
+          <div class="tile"><span class="k">Tracks</span><span class="v dim" id="t-tracks">—</span></div>
+          <div class="tile"><span class="k">Gate N</span><span class="v dim" id="t-gate-n">—</span></div>
+        </div>
 
-      <div class="card radar">
-        <div class="radar-wrap"><canvas id="track"></canvas></div>
-        <div id="coords">NO GPS FIX</div>
-      </div>
-    </section>
-  </main>
-</div>
+        <div class="card thrust">
+          <span class="k">Thrust</span>
+          <div class="bar"><span class="bar-zero"></span><div id="bar-thrust"></div></div>
+          <span class="v dim" id="t-thrust">—</span>
+        </div>
 
-<div id="standby" class="standby" data-state="disconnected">
-  <div class="sb-bg" aria-hidden="true"></div>
-  <div class="px-deco tl" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-  <div class="px-deco br" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-  <div class="sb-inner">
-    <div class="sb-kicker" aria-label="UNDIP KKI 2026">
-      <span class="lt">U</span><span class="lt">N</span><span class="lt">D</span><span class="lt">I</span><span class="lt">P</span>
-      <span class="dot-sep">·</span>
-      <span class="lt">K</span><span class="lt">K</span><span class="lt">I</span>
-      <span class="dot-sep">·</span>
-      <span class="lt">2</span><span class="lt">0</span><span class="lt">2</span><span class="lt">6</span>
-    </div>
-    <div class="sb-logo"><img id="sb-logo-img" src="./profile.webp" alt="Logo Aterkia"></div>
-    <div class="sb-banner"><span id="sb-banner-text">ATERKIA ASV</span></div>
-    <div class="sb-status"><i id="sb-dot"></i><span id="sb-status-text">DISCONNECTED</span></div>
+        <div class="card radar">
+          <div class="radar-wrap"><canvas id="track"></canvas></div>
+          <div id="coords">NO GPS FIX</div>
+        </div>
+      </section>
+    </main>
   </div>
-</div>
+
+  <div id="standby" class="standby" data-state="disconnected">
+    <div class="sb-inner">
+      <div class="sb-banner"><span id="sb-banner-text">ATERKIA ASV</span></div>
+      <div class="sb-status"><i id="sb-dot"></i><span id="sb-status-text">DISCONNECTED</span></div>
+    </div>
+  </div>
 
 <script>
 "use strict";
-
 /* ===================== PURE JS START ===================== */
-/* Domain statis ngrok. Kosongkan untuk pemakaian lokal/LAN.
-   Contoh: "wss://aterkia-asv.ngrok-free.app" */
+/* Domain statis ngrok; host lokal/LAN tetap memakai ws://<host>:port. */
 const STATIC_TUNNEL_WS_URL = "wss://gracelyn-inbound-uncontagiously.ngrok-free.dev";
 
 function normalizeWsUrl(input) {
@@ -368,13 +135,20 @@ function normalizeWsUrl(input) {
     if (!u.hostname) return null;
     const path = u.pathname && u.pathname !== "" ? u.pathname : "/";
     return u.protocol + "//" + u.hostname + (u.port ? ":" + u.port : "") + path;
-  } catch (e) { return null; }
+  } catch (e) {
+    return null;
+  }
 }
 
 function isLocalHost(host) {
   if (!host) return false;
-  if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" ||
-      host === "::1" || host === "[::1]") return true;
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "[::1]"
+  ) return true;
   if (/^192\.168\./.test(host)) return true;
   if (/^10\./.test(host)) return true;
   if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(host)) return true;
@@ -387,8 +161,6 @@ function isBlockedMixedContent(url) {
   return location.protocol === "https:" && u.indexOf("ws:") === 0;
 }
 
-/* Normalisasi URL tunnel: https:// -> wss://, http:// -> ws://.
-   Hanya wss:// yang diterima; selain itu kembalikan "" (jangan tembak ws://). */
 function normalizeTunnelUrl(input) {
   if (typeof input !== "string" || !input.trim()) return "";
   let s = input.trim();
@@ -399,10 +171,6 @@ function normalizeTunnelUrl(input) {
   return u;
 }
 
-/* Tentukan alamat WebSocket dari konteks browser.
-   - host lokal/LAN  -> ws://<host>:<wsPort>/  (fallback port diatur pemanggil)
-   - host publik/https -> URL domain statis ngrok (wajib wss://)
-   - domain statis kosong/tidak valid -> "" (status tetap DISCONNECTED) */
 function resolveWsUrl(opts) {
   const o = opts || {};
   const protocol = o.protocol || (typeof location !== "undefined" ? location.protocol : "http:");
@@ -416,652 +184,13 @@ function resolveWsUrl(opts) {
   }
   const tunnel = normalizeTunnelUrl(staticTunnelUrl);
   if (!tunnel) return "";
-  // halaman https tidak boleh membuka ws:// (mixed content)
   if (protocol === "https:" && tunnel.indexOf("ws:") === 0) return "";
   return tunnel;
 }
 /* ===================== PURE JS END ===================== */
-
-const FONT = '"Google Sans","Google Sans Text","Product Sans","Roboto",system-ui,sans-serif';
-const $ = (id) => document.getElementById(id);
-const WS_PORTS = [8765, 8766];
-const RECONNECT_MS = 2000;
-const STALE_MS = 10000;
-const FRAME_STALE_MS = 2000;
-const REDUCED_MOTION = !!(window.matchMedia &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-
-let ws = null;
-let wsPortIdx = 0;
-let connFails = 0;
-let lastMsgAt = 0;
-let retryTimer = null;
-let liftTimer = null;
-let doneTimer = null;
-
-let lastFrameAt = { 1: 0, 2: 0 };
-let fpsEma = { 1: 0, 2: 0 };
-let fpsDirty = { 1: false, 2: false };
-let fpsLastPaint = { 1: 0, 2: 0 };
-let frameStale = { 1: true, 2: true };
-
-let latestFrameB64 = { 1: null, 2: null };
-let framePending = { 1: false, 2: false };
-
-let latestTel = null;
-let telDirty = false;
-let latestInfo = null;
-let visDirty = false;
-let navStatus = "";
-
-let track = [];
-let trackOrigin = null;
-let lastTrackPush = 0;
-let trackDirty = true;
-let lastTrackDraw = 0;
-
-const scrambleState = new Map();
-const SCRAMBLE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*";
-
-function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
-
-/* validFrame: base64 JPEG wajar (regex + batas ukuran ~1.5 MB) */
-function validFrame(b) {
-  return typeof b === "string" && b.length > 0 && b.length < 1500000 &&
-    /^[A-Za-z0-9+/=\s]+$/.test(b);
-}
-
-function setText(id, text) {
-  const el = $(id);
-  if (el) el.textContent = text;
-}
-
-/* ---------- standby: decode + parallax-lift ---------- */
-function cancelScramble(el) {
-  if (!el) return;
-  const prev = scrambleState.get(el);
-  if (prev) clearTimeout(prev.timer);
-  scrambleState.delete(el);
-}
-function scrambleText(el, target, ms) {
-  if (!el) return;
-  cancelScramble(el);
-  if (REDUCED_MOTION) {
-    scrambleState.delete(el);
-    el.textContent = target;
-    return;
-  }
-  const start = performance.now();
-  const state = { timer: 0 };
-  scrambleState.set(el, state);
-  const tick = () => {
-    if (scrambleState.get(el) !== state) return;
-    const t = Math.min(1, (performance.now() - start) / ms);
-    if (t >= 1) {
-      el.textContent = target;
-      scrambleState.delete(el);
-      return;
-    }
-    const reveal = Math.floor(t * target.length);
-    let out = "";
-    for (let i = 0; i < target.length; i++) {
-      const ch = target[i];
-      if (i < reveal || ch === " ") out += ch;
-      else out += SCRAMBLE_CHARS[(Math.random() * SCRAMBLE_CHARS.length) | 0];
-    }
-    el.textContent = out;
-    state.timer = setTimeout(tick, 45);
-  };
-  tick();
-}
-
-function setStandby(state) {
-  const sb = $("standby");
-  if (!sb) return;
-  sb.dataset.state = state;
-  if (state === "connected") {
-    scrambleText($("sb-banner-text"), "ATERKIA ASV", 380);
-    scrambleText($("sb-status-text"), "CONNECTED", 380);
-    clearTimeout(liftTimer);
-    clearTimeout(doneTimer);
-    liftTimer = setTimeout(() => {
-      sb.classList.add("lift");
-      $("app").classList.add("revealed");
-      doneTimer = setTimeout(() => { sb.classList.add("done"); }, REDUCED_MOTION ? 0 : 820);
-    }, REDUCED_MOTION ? 0 : 800);
-  } else {
-    clearTimeout(liftTimer);
-    clearTimeout(doneTimer);
-    sb.classList.remove("done");
-    sb.classList.remove("lift");
-    $("app").classList.remove("revealed");
-    const label = state === "connecting" ? "CONNECTING" : "DISCONNECTED";
-    cancelScramble($("sb-banner-text"));
-    cancelScramble($("sb-status-text"));
-    setText("sb-banner-text", "ATERKIA ASV");
-    setText("sb-status-text", label);
-  }
-}
-
-/* ---------- badge koneksi ---------- */
-function setConnBadge(open) {
-  const el = $("pill-conn");
-  if (el) el.className = "pill " + (open ? "connected" : "disconnected");
-  setText("conn-text", open ? "CONNECTED" : "DISCONNECTED");
-}
-
-/* ---------- socket ---------- */
-function targetUrl() {
-  return resolveWsUrl({
-    protocol: location.protocol,
-    hostname: location.hostname,
-    wsPort: WS_PORTS[wsPortIdx],
-    staticTunnelUrl: STATIC_TUNNEL_WS_URL
-  });
-}
-function closeWs() {
-  if (ws) {
-    const s = ws;
-    ws = null;
-    try { s.onclose = s.onerror = s.onmessage = s.onopen = null; s.close(); } catch (e) {}
-  }
-}
-function scheduleRetry() {
-  if (retryTimer) return;
-  retryTimer = setTimeout(() => {
-    retryTimer = null;
-    connFails++;
-    if (connFails >= 3) {
-      wsPortIdx = wsPortIdx === 0 ? 1 : 0;
-      connFails = 0;
-    }
-    connect();
-  }, RECONNECT_MS);
-}
-function connect() {
-  closeWs();
-  setConnBadge(false);
-  const url = targetUrl();
-  if (!url || isBlockedMixedContent(url)) {
-    setStandby("disconnected");
-    scheduleRetry();
-    return;
-  }
-  setStandby("connecting");
-  let s;
-  try { s = new WebSocket(url); } catch (e) { setStandby("disconnected"); scheduleRetry(); return; }
-  ws = s;
-  s.onopen = () => {
-    if (ws !== s) return;
-    lastMsgAt = Date.now();
-    connFails = 0;
-    setConnBadge(true);
-    setStandby("connected");
-  };
-  s.onmessage = (ev) => {
-    if (ws !== s) return;
-    lastMsgAt = Date.now();
-    handle(ev.data);
-  };
-  s.onclose = () => {
-    if (ws !== s) return;
-    ws = null;
-    setConnBadge(false);
-    setStandby("disconnected");
-    scheduleRetry();
-  };
-  s.onerror = () => { if (ws !== s) return; try { s.close(); } catch (e) {} };
-}
-setInterval(() => {
-  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastMsgAt > STALE_MS) {
-    closeWs();
-    setConnBadge(false);
-    setStandby("disconnected");
-    scheduleRetry();
-  }
-}, 1000);
-
-/* ---------- frame & fps ---------- */
-function queueFrame(id, b64, now) {
-  latestFrameB64[id] = b64;
-  framePending[id] = true;
-  if (lastFrameAt[id] > 0) {
-    const inst = 1000 / Math.max(1, now - lastFrameAt[id]);
-    fpsEma[id] = fpsEma[id] > 0 ? fpsEma[id] * 0.8 + inst * 0.2 : inst;
-    fpsDirty[id] = true;
-  }
-  lastFrameAt[id] = now;
-}
-function applyFrame(id) {
-  const el = $(id === 1 ? "video" : "video2");
-  const empty = $(id === 1 ? "empty1" : "empty2");
-  const b64 = latestFrameB64[id];
-  if (!el || !b64) return;
-  el.onload = () => {
-    el.style.display = "block";
-    if (empty) empty.style.display = "none";
-    frameStale[id] = false;
-  };
-  el.onerror = () => {
-    el.style.display = "none";
-    if (empty) empty.style.display = "flex";
-    frameStale[id] = true;
-  };
-  el.setAttribute("src", "data:image/jpeg;base64," + b64);
-}
-function refreshNoFeed(now) {
-  for (let id = 1; id <= 2; id++) {
-    const empty = $(id === 1 ? "empty1" : "empty2");
-    const el = $(id === 1 ? "video" : "video2");
-    if (!empty || !el) continue;
-    const stale = lastFrameAt[id] === 0 || (now - lastFrameAt[id] > FRAME_STALE_MS);
-    if (stale) {
-      if (!frameStale[id]) {
-        frameStale[id] = true;
-        el.style.display = "none";
-        empty.style.display = "flex";
-      }
-    }
-  }
-}
-
-/* ---------- telemetri ---------- */
-function setTile(id, value, unit, decimals) {
-  const el = $(id);
-  if (!el) return;
-  const n = num(value);
-  if (n == null) {
-    el.textContent = "—";
-    el.classList.add("dim");
-  } else {
-    el.textContent = n.toFixed(decimals == null ? 1 : decimals) + (unit || "");
-    el.classList.remove("dim");
-  }
-}
-function setTextTile(id, text) {
-  const el = $(id);
-  if (!el) return;
-  const s = typeof text === "string" ? text.trim() : "";
-  el.textContent = s || "—";
-  el.classList.toggle("dim", !s);
-}
-
-function applyTelemetry(d) {
-  if (!d || typeof d !== "object") d = {};
-
-  const yaw = num(d.yaw);
-  setTile("t-yaw", yaw, "°", 1);
-  const speed = num(d.groundspeed != null ? d.groundspeed : d.speed);
-  setTile("t-speed", speed, " m/s", 1);
-
-  const fix = num(d.gps_fix);
-  const sat = num(d.gps_sats);
-  if (fix == null || fix < 2) {
-    setTextTile("t-gps", "");
-  } else {
-    const label = fix >= 3 ? "3D" : "2D";
-    setTextTile("t-gps", sat == null ? label : label + " · " + Math.round(sat));
-  }
-
-  const gfRaw = typeof d.geofence === "string" ? d.geofence
-    : (typeof d.geofence_status === "string" ? d.geofence_status : "");
-  setTextTile("t-gf", gfRaw);
-
-  const tracks = d.tracks != null ? d.tracks : d.n_tracks;
-  const nt = Array.isArray(tracks) ? tracks.length : num(tracks);
-  setTextTile("t-tracks", nt == null ? "" : String(Math.round(nt)));
-
-  const gates = d.gate_count != null ? d.gate_count : d.gates_passed;
-  const gn = num(gates);
-  setTextTile("t-gate-n", gn == null ? "" : String(Math.round(gn)));
-
-  if (typeof d.nav_status === "string" && d.nav_status.trim()) navStatus = d.nav_status.trim();
-  if (d.thrust != null) setThrust(num(d.thrust));
-  if (d.gate_error != null) setTile("t-gerr", d.gate_error, " px", 0);
-  if (d.gate_dist != null) setTile("t-gdist", d.gate_dist, " m", 1);
-  const bd = d.box_dist != null ? d.box_dist : d.dock_dist;
-  if (bd != null) setTile("t-bdist", bd, " m", 1);
-
-  let volt = num(d.voltage);
-  if (volt != null && volt < 1) volt = null;
-  const pct = num(d.battery_pct);
-  const battEl = $("batt-text");
-  if (battEl) {
-    if (volt == null) {
-      battEl.textContent = "—";
-      battEl.classList.add("dim");
-    } else {
-      battEl.textContent = volt.toFixed(1) + "V" + (pct == null ? "" : " · " + Math.round(pct) + "%");
-      battEl.classList.remove("dim");
-    }
-  }
-
-  const sig = num(d.signal_ms);
-  const hbEl = $("pill-hb");
-  if (hbEl) {
-    if (sig == null) {
-      hbEl.textContent = "HB —";
-      hbEl.className = "pill";
-    } else if (sig > 2000) {
-      hbEl.textContent = "STALE " + Math.round(sig / 1000) + "s";
-      hbEl.className = "pill " + (sig > 5000 ? "fault" : "warn");
-    } else if (sig >= 1000) {
-      hbEl.textContent = "HB " + Math.round(sig / 1000) + " s";
-      hbEl.className = "pill";
-    } else {
-      hbEl.textContent = "HB " + Math.round(sig) + " ms";
-      hbEl.className = "pill" + (sig > 500 ? " warn" : "");
-    }
-  }
-
-  const armed = d.armed === true;
-  const armEl = $("pill-arm");
-  if (armEl) armEl.className = "pill" + (armed ? " armed" : "");
-  setText("arm-text", armed ? "ARMED" : "DISARMED");
-
-  const fsm = typeof d.fsm_state === "string" ? d.fsm_state : "";
-  const faultEl = $("pill-fault");
-  if (faultEl) faultEl.hidden = fsm !== "FAULT";
-
-  const modeRaw = typeof d.mode === "string" ? d.mode.trim() : "";
-  const navLabel = (navStatus === "DISARMED" || navStatus === "READY_WAIT" || navStatus === "VISION_NAV") ? "" : navStatus;
-  const mode = modeRaw || navLabel;
-  const modeEl = $("pill-mode");
-  if (modeEl) {
-    if (mode) {
-      setText("mode-text", mode);
-      modeEl.className = "pill" + (fsm === "FAULT" ? " fault" : "");
-      modeEl.hidden = false;
-    } else {
-      modeEl.hidden = true;
-    }
-  }
-
-  if (yaw != null) setHeading(yaw);
-  setAttitude(num(d.roll), num(d.pitch));
-
-  const la = num(d.lat), lo = num(d.lon);
-  if (la != null && lo != null && !(Math.abs(la) < 1e-6 && Math.abs(lo) < 1e-6)) {
-    setText("coords", la.toFixed(6) + ", " + lo.toFixed(6));
-    pushTrack(la, lo);
-  } else {
-    setText("coords", "NO GPS FIX");
-  }
-}
-
-function applyInfo(info) {
-  if (!info || typeof info !== "object") return;
-  if (typeof info.nav_status === "string" && info.nav_status.trim()) {
-    navStatus = info.nav_status.trim();
-    const modeEl = $("pill-mode");
-    if (modeEl && modeEl.hidden && navStatus !== "DISARMED" && navStatus !== "READY_WAIT" && navStatus !== "VISION_NAV") {
-      setText("mode-text", navStatus);
-      modeEl.className = "pill";
-      modeEl.hidden = false;
-    }
-  }
-  if (info.gate_error != null) setTile("t-gerr", info.gate_error, " px", 0);
-  if (info.gate_dist != null) setTile("t-gdist", info.gate_dist, " m", 1);
-  const bd = info.box_dist != null ? info.box_dist : info.dock_dist;
-  if (bd != null) setTile("t-bdist", bd, " m", 1);
-  if (info.thrust != null) setThrust(num(info.thrust));
-  if (info.tracks != null) {
-    const nt = Array.isArray(info.tracks) ? info.tracks.length : num(info.tracks);
-    if (nt != null) setTextTile("t-tracks", String(Math.round(nt)));
-  }
-  if (info.gate_count != null) setTextTile("t-gate-n", String(Math.round(num(info.gate_count))));
-}
-
-function setHeading(deg) {
-  const d = ((deg % 360) + 360) % 360;
-  const needle = $("compass-needle");
-  if (needle) needle.setAttribute("transform", "rotate(" + d.toFixed(1) + " 60 62)");
-  setText("compass-deg", Math.round(d) + "°");
-}
-function setAttitude(rollDeg, pitchDeg) {
-  const hp = $("horizon-plane");
-  if (!hp) return;
-  const r = rollDeg == null ? 0 : rollDeg;
-  const p = pitchDeg == null ? 0 : pitchDeg;
-  const ty = Math.max(-40, Math.min(40, p * 2));
-  hp.setAttribute("transform", "rotate(" + r.toFixed(1) + " 100 70) translate(0 " + ty.toFixed(1) + ")");
-  setText("att-deg", "R " + (rollDeg == null ? "—" : Math.round(rollDeg)) + "°  P " +
-    (pitchDeg == null ? "—" : Math.round(pitchDeg)) + "°");
-}
-function setThrust(t) {
-  const el = $("t-thrust");
-  if (el) {
-    if (t == null) {
-      el.textContent = "—";
-      el.classList.add("dim");
-    } else {
-      el.textContent = (t > 0 ? "+" : "") + t.toFixed(2);
-      el.classList.remove("dim");
-    }
-  }
-  const bar = $("bar-thrust");
-  if (!bar) return;
-  if (t == null) { bar.style.width = "0%"; return; }
-  const pct = Math.min(100, Math.abs(t) * 100) / 2;
-  bar.style.width = pct + "%";
-  bar.style.transform = t < 0 ? "translateX(-100%)" : "none";
-  bar.style.background = t < 0 ? "var(--red)" : "var(--green)";
-}
-
-function pushTrack(lat, lon) {
-  const now = Date.now();
-  if (now - lastTrackPush < 200) return;
-  lastTrackPush = now;
-  if (!trackOrigin) trackOrigin = { lat, lon };
-  track.push({ lat, lon });
-  if (track.length > 400) track.shift();
-  trackDirty = true;
-}
-
-/* ---------- payload visi ---------- */
-function queueVision(m) {
-  const now = Date.now();
-  if (validFrame(m.frame_base64)) queueFrame(1, m.frame_base64, now);
-  if (validFrame(m.secondary_base64)) queueFrame(2, m.secondary_base64, now);
-  if (m.info && typeof m.info === "object") {
-    latestInfo = m.info;
-    visDirty = true;
-  }
-}
-
-function handle(data) {
-  if (typeof data !== "string") return false;
-  let m; try { m = JSON.parse(data); } catch (e) { return false; }
-  if (!m || typeof m !== "object") return false;
-  if (m.type === "telemetry") {
-    latestTel = m.data || {};
-    telDirty = true;
-    return true;
-  }
-  if (m.type === "vision_update") {
-    queueVision(m);
-    return true;
-  }
-  return true;
-}
-
-/* ---------- radar lintasan ---------- */
-function niceRange(m) {
-  if (!(m > 0)) return 1;
-  const p = Math.pow(10, Math.floor(Math.log10(m)));
-  for (const k of [1, 2, 5, 10]) if (k * p >= m) return k * p;
-  return 10 * p;
-}
-
-function drawTrack() {
-  const c = $("track");
-  if (!c) return;
-  const w = c.clientWidth, h = c.clientHeight;
-  if (!w || !h) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-    c.width = Math.round(w * dpr);
-    c.height = Math.round(h * dpr);
-  }
-  const x = c.getContext("2d");
-  if (!x) return;
-  x.setTransform(dpr, 0, 0, dpr, 0, 0);
-  x.clearRect(0, 0, w, h);
-
-  const cx = w / 2, cy = h / 2;
-  const rOut = Math.max(16, Math.min(w, h) / 2 - 16);
-  x.lineWidth = 1;
-  x.strokeStyle = "#E4E4E7";
-  for (let r = 0.25; r <= 1.0001; r += 0.25) {
-    x.beginPath(); x.arc(cx, cy, rOut * r, 0, 6.283185); x.stroke();
-  }
-  x.strokeStyle = "#D4D4D8";
-  x.beginPath();
-  x.moveTo(cx, cy - rOut); x.lineTo(cx, cy + rOut);
-  x.moveTo(cx - rOut, cy); x.lineTo(cx + rOut, cy);
-  x.stroke();
-
-  x.font = "700 10px " + FONT;
-  x.fillStyle = "#52525B";
-  x.textAlign = "center";
-  x.textBaseline = "middle";
-  x.fillText("N", cx, cy - rOut - 7);
-  x.fillText("S", cx, cy + rOut + 7);
-  x.fillText("E", cx + rOut + 7, cy);
-  x.fillText("W", cx - rOut - 7, cy);
-  x.textBaseline = "alphabetic";
-
-  if (!trackOrigin || track.length === 0) {
-    x.fillStyle = "#D4D4D8";
-    x.beginPath(); x.arc(cx, cy, 3.5, 0, 6.283185); x.fill();
-    return;
-  }
-
-  const cos = Math.cos(trackOrigin.lat * Math.PI / 180);
-  const pts = track.map((p) => ({
-    x: (p.lon - trackOrigin.lon) * 111320 * cos,
-    y: (p.lat - trackOrigin.lat) * 110540
-  }));
-  let m = 1;
-  for (const p of pts) m = Math.max(m, Math.abs(p.x), Math.abs(p.y));
-  const sc = (rOut - 10) / m;
-  const X = (v) => cx + v * sc;
-  const Y = (v) => cy - v * sc;
-
-  const maxRange = niceRange(m);
-  x.font = "600 9px " + FONT;
-  x.fillStyle = "#52525B";
-  x.textAlign = "left";
-  for (let r = 0.5; r <= 1.0001; r += 0.5) {
-    const lx = cx + rOut * r * Math.SQRT1_2 + 3;
-    const ly = cy - rOut * r * Math.SQRT1_2;
-    x.fillText(Math.round(maxRange * r) + "m", lx, ly);
-  }
-
-  x.strokeStyle = "#34A853";
-  x.lineWidth = 2;
-  x.lineJoin = "round";
-  x.beginPath();
-  pts.forEach((p, i) => { if (i === 0) x.moveTo(X(p.x), Y(p.y)); else x.lineTo(X(p.x), Y(p.y)); });
-  x.stroke();
-
-  const last = pts[pts.length - 1];
-  const prev = pts[pts.length > 1 ? pts.length - 2 : 0];
-  let ang = Math.atan2(last.y - prev.y, last.x - prev.x);
-  if (pts.length === 1) ang = -Math.PI / 2;
-  const px = X(last.x), py = Y(last.y);
-  x.fillStyle = "#18181B";
-  x.beginPath(); x.arc(px, py, 3.6, 0, 6.283185); x.fill();
-  x.strokeStyle = "#2563EB";
-  x.lineWidth = 2.4;
-  x.beginPath();
-  x.moveTo(px, py);
-  x.lineTo(px + Math.cos(ang) * 14, py + Math.sin(ang) * 14);
-  x.stroke();
-}
-
-/* ---------- satu loop rAF ---------- */
-function rafLoop(ts) {
-  if (telDirty) { telDirty = false; applyTelemetry(latestTel); }
-  if (visDirty) { visDirty = false; applyInfo(latestInfo); }
-  for (let id = 1; id <= 2; id++) {
-    if (framePending[id]) { framePending[id] = false; applyFrame(id); }
-    if (fpsDirty[id] && ts - fpsLastPaint[id] > 250) {
-      fpsDirty[id] = false;
-      fpsLastPaint[id] = ts;
-      const fpsEl = $(id === 1 ? "fps1" : "fps2");
-      if (fpsEl) fpsEl.textContent = Math.min(30, Math.round(fpsEma[id])) + " FPS";
-    }
-  }
-  refreshNoFeed(Date.now());
-  if (trackDirty && ts - lastTrackDraw >= 200) {
-    lastTrackDraw = ts;
-    trackDirty = false;
-    drawTrack();
-  }
-  requestAnimationFrame(rafLoop);
-}
-
-/* ---------- kompas ticks + logo fallback ---------- */
-(function buildCompassTicks() {
-  const g = $("compass-ticks");
-  if (!g) return;
-  const NS = "http://www.w3.org/2000/svg";
-  for (let i = 0; i < 12; i++) {
-    const a = (i * 30 - 90) * Math.PI / 180;
-    const long = i % 3 === 0;
-    const r1 = long ? 39 : 41.5, r2 = 45;
-    const ln = document.createElementNS(NS, "line");
-    ln.setAttribute("x1", (60 + Math.cos(a) * r1).toFixed(2));
-    ln.setAttribute("y1", (62 + Math.sin(a) * r1).toFixed(2));
-    ln.setAttribute("x2", (60 + Math.cos(a) * r2).toFixed(2));
-    ln.setAttribute("y2", (62 + Math.sin(a) * r2).toFixed(2));
-    g.appendChild(ln);
-  }
-})();
-
-function buildLogoSvg(isStandby) {
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 48 48");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Aterkia");
-  svg.setAttribute("class", isStandby ? "sb-fallback" : "mini-svg");
-  const bg = document.createElementNS(NS, "rect");
-  bg.setAttribute("x", "0"); bg.setAttribute("y", "0");
-  bg.setAttribute("width", "48"); bg.setAttribute("height", "48");
-  bg.setAttribute("rx", "4"); bg.setAttribute("fill", "#2563EB");
-  bg.setAttribute("stroke", "#18181B"); bg.setAttribute("stroke-width", "2");
-  const t = document.createElementNS(NS, "text");
-  t.setAttribute("x", "24"); t.setAttribute("y", "32");
-  t.setAttribute("text-anchor", "middle");
-  t.setAttribute("font-size", "22"); t.setAttribute("font-weight", "800");
-  t.setAttribute("fill", "#FFFFFF");
-  t.textContent = "A";
-  svg.appendChild(bg);
-  svg.appendChild(t);
-  return svg;
-}
-function attachLogoFallback(img, isStandby) {
-  if (!img) return;
-  img.addEventListener("error", () => {
-    if (!img.parentNode) return;
-    img.parentNode.replaceChild(buildLogoSvg(isStandby), img);
-  });
-}
-
-/* ---------- boot ---------- */
-attachLogoFallback($("mini-logo"), false);
-attachLogoFallback($("sb-logo-img"), true);
-drawTrack();
-requestAnimationFrame(rafLoop);
-connect();
-
-if (window.ResizeObserver) {
-  const ro = new ResizeObserver(() => { trackDirty = true; });
-  ro.observe($("track"));
-}
-window.addEventListener("resize", () => { trackDirty = true; });
+</script>
+<script>
+var i=(t)=>document.getElementById(t),ct=[8765,8766],h=null,B=0,P=0,V=0,U=null,Y=null,G=null,F={1:0,2:0},R={1:0,2:0},z={1:!1,2:!1},J={1:0,2:0},O={1:!0,2:!0},et={1:null,2:null},H={1:!1,2:!1},nt=null,j=!1,st=null,q=!1,g="",k=null,C=[],Q=0,I=!0,K=0,c=(t)=>typeof t==="number"&&isFinite(t)?t:null,Z=(t)=>typeof t==="string"&&t.length>0&&t.length<1500000&&/^[A-Za-z0-9+/=\s]+$/.test(t);function p(t,e){let n=i(t);if(n)n.textContent=e}function M(t,e,n,o){let s=i(t);if(!s)return;let a=c(e);if(a==null)s.textContent="—",s.classList.add("dim");else s.textContent=a.toFixed(o==null?1:o)+(n||""),s.classList.remove("dim")}function T(t,e){let n=i(t);if(!n)return;let o=typeof e==="string"?e.trim():"";n.textContent=o||"—",n.classList.toggle("dim",!o)}function D(t){let e=i("standby");if(!e)return;if(e.dataset.state=t,clearTimeout(Y),clearTimeout(G),t==="connected")Y=setTimeout(()=>{e.classList.add("lift"),G=setTimeout(()=>e.classList.add("done"),820)},800);else e.classList.remove("done","lift"),p("sb-banner-text","ATERKIA ASV"),p("sb-status-text",t==="connecting"?"CONNECTING":"DISCONNECTED")}function W(t){let e=i("pill-conn");if(e)e.className="pill "+(t?"connected":"disconnected");p("conn-text",t?"CONNECTED":"DISCONNECTED")}function ut(){return resolveWsUrl({protocol:location.protocol,hostname:location.hostname,wsPort:ct[B],staticTunnelUrl:STATIC_TUNNEL_WS_URL})}function ot(){if(!h)return;let t=h;h=null;try{t.onclose=t.onerror=t.onmessage=t.onopen=null,t.close()}catch(e){}}function L(){if(U)return;U=setTimeout(()=>{if(U=null,P++,P>=3)B=B===0?1:0,P=0;lt()},2000)}function ft(t){if(!t||isBlockedMixedContent(t)){D("disconnected"),L();return}D("connecting");let e;try{e=new WebSocket(t)}catch(n){D("disconnected"),L();return}h=e,e.onopen=()=>{if(h!==e)return;V=Date.now(),P=0,W(!0),D("connected")},e.onmessage=(n)=>{if(h!==e)return;V=Date.now(),Mt(n.data)},e.onclose=()=>{if(h!==e)return;h=null,W(!1),D("disconnected"),L()},e.onerror=()=>{if(h!==e)return;try{e.close()}catch(n){}}}function lt(){ot(),W(!1),ft(ut())}setInterval(()=>{if(h&&h.readyState===WebSocket.OPEN&&Date.now()-V>1e4)ot(),W(!1),D("disconnected"),L()},1000);function tt(t,e,n){if(et[t]=e,H[t]=!0,F[t]>0){let o=1000/Math.max(1,n-F[t]);R[t]=R[t]>0?R[t]*0.8+o*0.2:o,z[t]=!0}F[t]=n}function mt(t){let e=i(t===1?"video":"video2"),n=i(t===1?"empty1":"empty2"),o=et[t];if(!e||!o)return;if(!e.dataset.bound)e.dataset.bound="1",e.onload=()=>{if(e.style.display="block",n)n.style.display="none";O[t]=!1},e.onerror=()=>{if(e.style.display="none",n)n.style.display="flex";O[t]=!0};e.setAttribute("src","data:image/jpeg;base64,"+o)}function dt(t){for(let e=1;e<=2;e++){let n=i(e===1?"empty1":"empty2"),o=i(e===1?"video":"video2");if(!n||!o)continue;if((F[e]===0||t-F[e]>2000)&&!O[e])O[e]=!0,o.style.display="none",n.style.display="flex"}}function ht(t){let e=(t%360+360)%360,n=i("compass-needle");if(n)n.setAttribute("transform","rotate("+e.toFixed(1)+" 60 62)");p("compass-deg",Math.round(e)+"°")}function pt(t,e){let n=i("horizon-plane");if(!n)return;let o=t==null?0:t,s=e==null?0:e,a=Math.max(-40,Math.min(40,s*2));n.setAttribute("transform","rotate("+o.toFixed(1)+" 100 70) translate(0 "+a.toFixed(1)+")"),p("att-deg","R "+(t==null?"—":Math.round(t))+"°  P "+(e==null?"—":Math.round(e))+"°")}function at(t){let e=i("t-thrust");if(e)if(t==null)e.textContent="—",e.classList.add("dim");else e.textContent=(t>0?"+":"")+t.toFixed(2),e.classList.remove("dim");let n=i("bar-thrust");if(!n)return;if(t==null){n.style.width="0%";return}let o=Math.min(100,Math.abs(t)*100)/2;n.style.width=o+"%",n.style.transform=t<0?"translateX(-100%)":"none",n.style.background=t<0?"var(--brick)":"var(--teal)"}function gt(t,e){let n=Date.now();if(n-Q<200)return;if(Q=n,!k)k={lat:t,lon:e};if(C.push({lat:t,lon:e}),C.length>400)C.shift();I=!0}function yt(t){if(!t||typeof t!=="object")t={};let e=c(t.yaw);M("t-yaw",e,"°",1),M("t-speed",t.groundspeed!=null?t.groundspeed:t.speed," m/s",1);let n=c(t.gps_fix),o=c(t.gps_sats);if(n==null||n<2)T("t-gps","");else{let X=n>=3?"3D":"2D";T("t-gps",o==null?X:X+" · "+Math.round(o))}let s=typeof t.geofence==="string"?t.geofence:typeof t.geofence_status==="string"?t.geofence_status:"";T("t-gf",s);let a=t.tracks!=null?t.tracks:t.n_tracks,r=Array.isArray(a)?a.length:c(a);T("t-tracks",r==null?"":String(Math.round(r)));let u=c(t.gate_count!=null?t.gate_count:t.gates_passed);if(T("t-gate-n",u==null?"":String(Math.round(u))),typeof t.nav_status==="string"&&t.nav_status.trim())g=t.nav_status.trim();if(t.thrust!=null)at(c(t.thrust));if(t.gate_error!=null)M("t-gerr",t.gate_error," px",0);if(t.gate_dist!=null)M("t-gdist",t.gate_dist," m",1);let E=t.box_dist!=null?t.box_dist:t.dock_dist;if(E!=null)M("t-bdist",E," m",1);let f=c(t.voltage);if(f!=null&&f<1)f=null;let x=c(t.battery_pct),y=i("batt-text");if(y)if(f==null)y.textContent="—",y.classList.add("dim");else y.textContent=f.toFixed(1)+"V"+(x==null?"":" · "+Math.round(x)+"%"),y.classList.remove("dim");let d=c(t.signal_ms),m=i("pill-hb");if(m)if(d==null)m.textContent="HB —",m.className="pill";else if(d>2000)m.textContent="STALE "+Math.round(d/1000)+"s",m.className="pill "+(d>5000?"fault":"warn");else if(d>=1000)m.textContent="HB "+Math.round(d/1000)+" s",m.className="pill";else m.textContent="HB "+Math.round(d)+" ms",m.className="pill"+(d>500?" warn":"");let v=t.armed===!0,_=i("pill-arm");if(_)_.className="pill"+(v?" armed":"");p("arm-text",v?"ARMED":"DISARMED");let w=typeof t.fsm_state==="string"?t.fsm_state:"",N=i("pill-fault");if(N)N.hidden=w!=="FAULT";let S=(typeof t.mode==="string"?t.mode.trim():"")||(g==="DISARMED"||g==="READY_WAIT"||g==="VISION_NAV"?"":g),b=i("pill-mode");if(b)if(S)p("mode-text",S),b.className="pill"+(w==="FAULT"?" fault":""),b.hidden=!1;else b.hidden=!0;if(e!=null)ht(e);pt(c(t.roll),c(t.pitch));let l=c(t.lat),A=c(t.lon);if(l!=null&&A!=null&&!(Math.abs(l)<0.000001&&Math.abs(A)<0.000001))p("coords",l.toFixed(6)+", "+A.toFixed(6)),gt(l,A);else p("coords","NO GPS FIX")}function bt(t){if(!t||typeof t!=="object")return;if(typeof t.nav_status==="string"&&t.nav_status.trim()){g=t.nav_status.trim();let n=i("pill-mode");if(n&&n.hidden&&g!=="DISARMED"&&g!=="READY_WAIT"&&g!=="VISION_NAV")p("mode-text",g),n.className="pill",n.hidden=!1}if(t.gate_error!=null)M("t-gerr",t.gate_error," px",0);if(t.gate_dist!=null)M("t-gdist",t.gate_dist," m",1);let e=t.box_dist!=null?t.box_dist:t.dock_dist;if(e!=null)M("t-bdist",e," m",1);if(t.thrust!=null)at(c(t.thrust));if(t.tracks!=null){let n=Array.isArray(t.tracks)?t.tracks.length:c(t.tracks);if(n!=null)T("t-tracks",String(Math.round(n)))}if(t.gate_count!=null){let n=c(t.gate_count);if(n!=null)T("t-gate-n",String(Math.round(n)))}}function Mt(t){if(typeof t!=="string")return!1;let e;try{e=JSON.parse(t)}catch(n){return!1}if(!e||typeof e!=="object")return!1;if(e.type==="telemetry")return nt=e.data||{},j=!0,!0;if(e.type==="vision_update"){let n=Date.now();if(Z(e.frame_base64))tt(1,e.frame_base64,n);if(Z(e.secondary_base64))tt(2,e.secondary_base64,n);if(e.info&&typeof e.info==="object")st=e.info,q=!0;return!0}return!0}function xt(t){if(!(t>0))return 1;let e=Math.pow(10,Math.floor(Math.log10(t)));for(let n of[1,2,5,10])if(n*e>=t)return n*e;return 10*e}function it(){let t=i("track");if(!t)return;let{clientWidth:e,clientHeight:n}=t;if(!e||!n)return;let o=window.devicePixelRatio||1;if(t.width!==Math.round(e*o)||t.height!==Math.round(n*o))t.width=Math.round(e*o),t.height=Math.round(n*o);let s=t.getContext("2d");if(!s)return;s.setTransform(o,0,0,o,0,0),s.clearRect(0,0,e,n);let a=e/2,r=n/2,u=Math.max(16,Math.min(e,n)/2-16);s.lineWidth=1,s.strokeStyle="#CFD8DC";for(let l=0.25;l<=1.0001;l+=0.25)s.beginPath(),s.arc(a,r,u*l,0,Math.PI*2),s.stroke();if(s.strokeStyle="#4A5D6E",s.beginPath(),s.moveTo(a,r-u),s.lineTo(a,r+u),s.moveTo(a-u,r),s.lineTo(a+u,r),s.stroke(),s.font='700 10px system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif',s.fillStyle="#4A5D6E",s.textAlign="center",s.textBaseline="middle",s.fillText("N",a,r-u-7),s.fillText("S",a,r+u+7),s.fillText("E",a+u+7,r),s.fillText("W",a-u-7,r),s.textBaseline="alphabetic",!k||C.length===0){s.fillStyle="#4A5D6E",s.beginPath(),s.arc(a,r,3.5,0,Math.PI*2),s.fill();return}let E=Math.cos(k.lat*Math.PI/180),f=C.map((l)=>({x:(l.lon-k.lon)*111320*E,y:(l.lat-k.lat)*110540})),x=1;for(let l of f)x=Math.max(x,Math.abs(l.x),Math.abs(l.y));let y=(u-10)/x,d=(l)=>a+l*y,m=(l)=>r-l*y,v=xt(x);s.font='600 9px system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif',s.fillStyle="#4A5D6E",s.textAlign="left";for(let l=0.5;l<=1.0001;l+=0.5)s.fillText(Math.round(v*l)+"m",a+u*l*Math.SQRT1_2+3,r-u*l*Math.SQRT1_2);s.strokeStyle="#1D6F63",s.lineWidth=2,s.lineJoin="round",s.beginPath(),f.forEach((l,A)=>{if(A===0)s.moveTo(d(l.x),m(l.y));else s.lineTo(d(l.x),m(l.y))}),s.stroke();let _=f[f.length-1],w=f[f.length>1?f.length-2:0],N=f.length===1?-Math.PI/2:Math.atan2(_.y-w.y,_.x-w.x),S=d(_.x),b=m(_.y);s.fillStyle="#1B2631",s.beginPath(),s.arc(S,b,3.6,0,Math.PI*2),s.fill(),s.strokeStyle="#13293D",s.lineWidth=2.4,s.beginPath(),s.moveTo(S,b),s.lineTo(S+Math.cos(N)*14,b+Math.sin(N)*14),s.stroke()}function rt(t){if(j)j=!1,yt(nt);if(q)q=!1,bt(st);for(let e=1;e<=2;e++){if(H[e])H[e]=!1,mt(e);if(z[e]&&t-J[e]>250)z[e]=!1,J[e]=t,p(e===1?"fps1":"fps2",Math.min(30,Math.round(R[e]))+" FPS")}if(dt(Date.now()),I&&t-K>=200)K=t,I=!1,it();requestAnimationFrame(rt)}(function(){let e=i("compass-ticks");if(!e)return;let n="http://www.w3.org/2000/svg";for(let o=0;o<12;o++){let s=(o*30-90)*Math.PI/180,a=o%3===0?39:41.5,r=document.createElementNS(n,"line");r.setAttribute("x1",(60+Math.cos(s)*a).toFixed(2)),r.setAttribute("y1",(62+Math.sin(s)*a).toFixed(2)),r.setAttribute("x2",(60+Math.cos(s)*45).toFixed(2)),r.setAttribute("y2",(62+Math.sin(s)*45).toFixed(2)),e.appendChild(r)}})();it();requestAnimationFrame(rt);lt();if(window.ResizeObserver&&i("track"))new ResizeObserver(()=>{I=!0}).observe(i("track"));window.addEventListener("resize",()=>{I=!0});
 </script>
 </body>
 </html>

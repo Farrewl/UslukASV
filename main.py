@@ -45,11 +45,9 @@ def main(argv=None):
     stop = threading.Event()
 
     def _shutdown(*_a):
+        # Hanya minta loop berhenti. Cleanup dijalankan sekali di finally,
+        # sehingga Ctrl+C berulang tidak memotong proses release kamera.
         stop.set()
-        try:
-            worker.stop()
-        except Exception:
-            pass
 
     for name in ("SIGINT", "SIGTERM"):
         sig = getattr(signal, name, None)
@@ -75,11 +73,20 @@ def main(argv=None):
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
-        task.cancel()
+        # Urutan cleanup: worker (thrust=0/disarm, kamera) selesai lebih dulu,
+        # baru server WebSocket/HTTP dihentikan.
         worker.stop()
-        worker.join(5)
+        worker.join(8)
         if worker.is_alive():
-            print("PERINGATAN: worker tidak berhenti dalam 5 s; paksa keluar.")
+            print("PERINGATAN: worker tidak berhenti dalam 8 s; paksa keluar.")
+        task.cancel()
+        try:
+            loop.run_until_complete(asyncio.gather(task, return_exceptions=True))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        finally:
+            loop.close()
         print("Runtime berhenti.")
 
     return 0
