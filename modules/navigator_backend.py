@@ -14,6 +14,12 @@ import os
 
 GATE_ORIENT_LUMINANCE_TOL_PX = 30.0
 
+# Persiapan OFFBOARD non-blocking: streaming setpoint dulu, lalu mode+arm.
+OFFBOARD_PRESTREAM_S = 1.2
+OFFBOARD_RETRY_S = 4.0
+OFFBOARD_HEARTBEAT_S = 0.4
+OFFBOARD_CRITICAL_MASK = (1 << 3) | (1 << 4) | (1 << 5)  # battery/geofence/Rust
+
 def GATE_ORIENTATION_OK(red_cx, green_cx, tol=GATE_ORIENT_LUMINANCE_TOL_PX):
     """Merah harus di kiri hijau. `red_cx - green_cx` negatif bila benar.
 
@@ -158,6 +164,11 @@ class VisionOffboardNavigator:
         self.photo_thread = None
         self.vision_ok = True
         self.offboard_ready = False
+        self._offboard_prestream_since = None
+        self._offboard_next_retry = 0.0
+        self._offboard_attempts = 0
+        self._manual_disarm_latched = False
+        self._estop_active = False
         self._retry_stop = threading.Event()
         self._retry_thread = None
 
@@ -275,6 +286,7 @@ class VisionOffboardNavigator:
             print("INFO: Pixhawk belum terdeteksi; lanjut tanpa kendali motor.")
         else:
             self.mav_link = mav_label
+            self.last_hb_rx = time.monotonic()
             self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
             self._start_mav_forwarder()
 
@@ -319,7 +331,12 @@ class VisionOffboardNavigator:
         self.last_hb_rx = time.monotonic()
         self.failsafe_active = False
         self.offboard_ready = False
-        if getattr(self, "state", "") == "DISCONNECTED":
+        self._reset_offboard_prep()
+        self._manual_disarm_latched = False
+        self._offboard_attempts = 0
+        if self.cap is not None:
+            self.state = "READY"
+        elif getattr(self, "state", "") == "DISCONNECTED":
             self.state = "WAITING"
         self._mav_write("request_streams", lambda: mav_mod.request_streams(self.master))
         self._start_mav_forwarder()
@@ -339,6 +356,7 @@ class VisionOffboardNavigator:
         master = self.master
         self.master = None
         self.offboard_ready = False
+        self._reset_offboard_prep()
         self.mav_link = None
         if getattr(self, 'forwarder', None):
             try: self.forwarder.stop()
@@ -361,6 +379,8 @@ class VisionOffboardNavigator:
             self.camera_index = index
         self._main_read_fail = 0
         self._set_cam_ok(True)
+        if self.master is not None and getattr(self, "state", "") in ("WAITING", "DISCONNECTED"):
+            self.state = "READY"
         self._cam_missing_logged = False
         print(f"INFO: CAM 1 terhubung: {index}")
         self._open_secondary()
@@ -440,45 +460,91 @@ class VisionOffboardNavigator:
         cy, sy = math.cos(yaw * 0.5), math.sin(yaw * 0.5)
         return [cy, 0.0, 0.0, sy]
 
-    def _prepare_for_offboard(self):
-        if not self.master:
-            print("INFO: Pixhawk belum terhubung; OFFBOARD dilewati.")
+    def _reset_offboard_prep(self):
+        self.offboard_ready = False
+        self._offboard_prestream_since = None
+        self._offboard_next_retry = 0.0
+
+    @staticmethod
+    def _offboard_critical_fault(core):
+        if core is None:
+            return True
+        if getattr(core, 'supervisor', 0) == 3:
+            return True
+        return bool(int(getattr(core, 'fault_mask', 0) or 0) & OFFBOARD_CRITICAL_MASK)
+
+    def _offboard_preconditions(self, core):
+        if not getattr(self, 'running', False):
             return False
-        # 45 iterasi @30 Hz = 1.5 d.stream sebelum pindah mode
-        for _ in range(45):
-            self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
+        if getattr(self, 'master', None) is None or getattr(self, 'cap', None) is None:
+            return False
+        if getattr(self, '_estop_active', False):
+            return False
+        if getattr(self, 'state', '') == 'FAULT':
+            return False
+        if getattr(self, '_manual_disarm_latched', False):
+            return False
+        if core is None or self._offboard_critical_fault(core):
+            return False
+        if getattr(core, 'link_age_s', 0.0) > 2.0:
+            return False
+        st = getattr(self, 'staleness', None)
+        if st is None or not st.is_fresh:
+            return False
+        cam_ok = getattr(self, 'cam_ok', None)
+        if not callable(cam_ok) or not cam_ok():
+            return False
+        return True
+
+    def _offboard_stream(self, now):
+        self._set_attitude_target(0.0, getattr(self, 'current_yaw_rad', 0.0) or 0.0)
+        last_hb = getattr(self, '_last_hb_tx', 0.0)
+        if last_hb <= 0.0 or now - last_hb >= OFFBOARD_HEARTBEAT_S:
             self._send_heartbeat()
-            time.sleep(1.0 / 30.0)
-        self._prep_acks = []
-        self._prep_texts = []
-        mode_req = None
-        for _ in range(30):
-            mode_req = self._mav_write("set_mode", lambda: self.master.set_mode('OFFBOARD'))
-            self._update_telemetry()
-            self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
-            time.sleep(0.1)
-        arm_req = self._mav_write("arm", lambda: self.master.arducopter_arm())
-        for _ in range(40):
-            self._update_telemetry()
-            if self.armed and (self.flight_mode or '').upper() == 'OFFBOARD':
-                print("OFFBOARD + ARMED OK")
+            self._last_hb_tx = now
+
+    def _request_offboard(self, now):
+        self._offboard_attempts = int(getattr(self, '_offboard_attempts', 0)) + 1
+        self._offboard_next_retry = now + OFFBOARD_RETRY_S
+        self._offboard_prestream_since = now
+        self._mav_write("set_mode", lambda: self.master.set_mode('OFFBOARD'))
+        self._mav_write("arm", lambda: self.master.arducopter_arm())
+        print(f"INFO: coba OFFBOARD+arm #{self._offboard_attempts} "
+              f"(armed={getattr(self, 'armed', False)}, "
+              f"mode={getattr(self, 'flight_mode', None)})")
+
+    def _offboard_step(self, now, core):
+        """Satu langkah non-blocking dari control loop 30 Hz.
+
+        Pre-stream SET_ATTITUDE_TARGET + HEARTBEAT minimal 1.2 s, lalu minta
+        OFFBOARD+arm. Gagal = coba lagi setelah cooldown; tidak ada sleep panjang.
+        """
+        if getattr(self, 'offboard_ready', False):
+            mode = (getattr(self, 'flight_mode', '') or '').upper()
+            if (getattr(self, 'armed', False) and mode == 'OFFBOARD'
+                    and not self._offboard_critical_fault(core)
+                    and not getattr(self, '_estop_active', False)
+                    and getattr(self, 'state', '') != 'FAULT'):
                 return True
-            time.sleep(0.05)
-        # Diagnosa penolakan pre-arm/OFFBOARD: COMMAND_ACK + STATUSTEXT PX4.
-        self._update_telemetry()
-        print(f"INFO: arm/OFFBOARD belum aktif "
-              f"(armed={self.armed}, mode={self.flight_mode}, "
-              f"set_mode_ok={mode_req}, arm_ok={arm_req})")
-        ack_names = {getattr(mavutil.mavlink, n): n for n in dir(mavutil.mavlink)
-                     if n.startswith('MAV_RESULT_')}
-        for cmd, res in (getattr(self, '_prep_acks', None) or [])[-6:]:
-            print(f"  COMMAND_ACK cmd={cmd} result={res} ({ack_names.get(res, '?')})")
-        for text in (getattr(self, '_prep_texts', None) or [])[-5:]:
-            print(f"  STATUSTEXT: {text}")
-        self._prep_acks = None
-        self._prep_texts = None
-        if self.armed:
-            self._disarm()
+            self._reset_offboard_prep()
+            print("WARN: OFFBOARD/armed tidak valid; reset persiapan.")
+            return False
+        if not self._offboard_preconditions(core):
+            self._reset_offboard_prep()
+            return False
+        if getattr(self, '_offboard_prestream_since', None) is None:
+            self._offboard_prestream_since = now
+        self._offboard_stream(now)
+        if (now - self._offboard_prestream_since >= OFFBOARD_PRESTREAM_S
+                and now >= getattr(self, '_offboard_next_retry', 0.0)):
+            self._request_offboard(now)
+        if (getattr(self, 'armed', False)
+                and (getattr(self, 'flight_mode', '') or '').upper() == 'OFFBOARD'):
+            self.offboard_ready = True
+            if getattr(self, 'state', '') not in ('FAULT', 'DISCONNECTED'):
+                self.state = "RUNNING"
+            print(f"OFFBOARD + ARMED OK (percobaan #{getattr(self, '_offboard_attempts', 0)})")
+            return True
         return False
 
     def _control_loop(self):
@@ -486,12 +552,14 @@ class VisionOffboardNavigator:
             t0 = time.monotonic()
             if self.master is None:
                 self.failsafe_active = True
+                self._reset_offboard_prep()
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 time.sleep(0.1)
                 continue
             self._update_telemetry()
             if self.master is None:
+                self._reset_offboard_prep()
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 time.sleep(0.05)
@@ -502,6 +570,7 @@ class VisionOffboardNavigator:
             except Exception as e:
                 print(f"ERROR: SafetyCore gagal: {e}; thrust=0")
                 self.failsafe_active = True
+                self._reset_offboard_prep()
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 time.sleep(0.1)
@@ -520,11 +589,25 @@ class VisionOffboardNavigator:
                 print("Telemetri pulih, failsafe dilepas")
                 self.failsafe_active = False
 
-            if not self.offboard_ready:
+            if getattr(self, '_estop_active', False) or getattr(self, 'state', '') == 'FAULT':
+                self._reset_offboard_prep()
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 time.sleep(0.05)
                 continue
+
+            if not getattr(self, 'offboard_ready', False):
+                try:
+                    ready = self._offboard_step(t0, core)
+                except Exception as e:
+                    print(f"ERROR: OFFBOARD step gagal: {e}; thrust=0")
+                    self._reset_offboard_prep()
+                    ready = False
+                if not ready:
+                    with self._cmd_lock:
+                        self.cmd_thrust = 0.0
+                    time.sleep(0.05)
+                    continue
 
             # SafetyCore tetap jalan walau visi lambat/macet.
             core.set_running(True)
@@ -678,8 +761,18 @@ class VisionOffboardNavigator:
             elif t == 'GLOBAL_POSITION_INT':
                 self.current_lat, self.current_lon = msg.lat / 1e7, msg.lon / 1e7
             elif t == 'HEARTBEAT':
+                was_armed = getattr(self, 'armed', False)
                 self.last_hb_rx = time.monotonic()
                 self.armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
+                if was_armed and not self.armed:
+                    # Disarm dari RC/operator tidak boleh dilawan dengan auto-rearm.
+                    # Disarm internal (estop/failsafe/cleanup) sudah men-set armed=False
+                    # sebelum heartbeat berikutnya, jadi tidak masuk transisi ini.
+                    if not getattr(self, '_manual_disarm_latched', False):
+                        self._manual_disarm_latched = True
+                        self._reset_offboard_prep()
+                        print("WARN: disarm manual terdeteksi; OFFBOARD/arm tidak di-retry "
+                              "sampai link putus-sambung ulang.")
                 try: self.flight_mode = mavutil.mode_string_v10(msg)
                 except Exception: self.flight_mode = str(msg.custom_mode)
             elif t == 'SYS_STATUS':
@@ -851,16 +944,7 @@ class VisionOffboardNavigator:
 
         if self.master is not None and self.cap is not None:
             self.state = "READY"
-            if self._wait_ready():
-                self.state = "RUNNING"
-                print("Mempersiapkan mode Offboard...")
-                if self._prepare_for_offboard():
-                    self.offboard_ready = True
-                else:
-                    self.offboard_ready = False
-                    self.state = "WAITING"
-            else:
-                self.state = "WAITING"
+            print("INFO: Pixhawk & kamera tersedia; persiapan OFFBOARD non-blocking.")
         else:
             self.state = "WAITING" if self.master is None else "READY"
 
@@ -1279,6 +1363,8 @@ class VisionOffboardNavigator:
                     print(f"Origin geofence di-set operator: {lat}, {lon}")
             elif cmd == "estop":
                 print("E-STOP via WS (token valid): thrust 0 + disarm.")
+                self._estop_active = True
+                self._reset_offboard_prep()
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 self._disarm()
@@ -1327,6 +1413,7 @@ class VisionOffboardNavigator:
             return
         self._cleanup_done = True
         self.running = False
+        self._reset_offboard_prep()
         retry_stop = getattr(self, "_retry_stop", None)
         if retry_stop is not None:
             retry_stop.set()
