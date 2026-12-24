@@ -63,18 +63,19 @@ def test_b2_red_left_green_right_accepted():
 
 def test_b2_find_best_gate_accepts_normal_gate():
     n = _nav()
-    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(250, 180)],
-            n.config.GREEN_BALL_CLASS_ID: [_buoy(500, 185)]}
+    # Track B (default): hijau di kiri, merah di kanan; sep/h = 250/40 = 6.25
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(500, 180, 40)],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(250, 185, 40)]}
     gate, dist = n._find_best_gate(dets)
     assert gate is not None
     assert dist < float("inf")
-    assert gate[0]["cx"] < gate[1]["cx"]
+    assert gate[0]["cx"] > gate[1]["cx"]
 
 
 def test_b2_find_best_gate_rejects_mirrored_gate():
     n = _nav()
-    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(500, 180)],
-            n.config.GREEN_BALL_CLASS_ID: [_buoy(250, 185)]}
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(250, 180, 40)],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(500, 185, 40)]}
     gate, dist = n._find_best_gate(dets)
     assert gate is None
     assert dist == float("inf")
@@ -83,8 +84,8 @@ def test_b2_find_best_gate_rejects_mirrored_gate():
 # ------------------------------------------------------------------ B3
 def test_b3_gate_pass_counted_once_with_cooldown():
     n = _nav()
-    wide = {n.config.RED_BALL_CLASS_ID: [_buoy(100, 300, 30)],
-            n.config.GREEN_BALL_CLASS_ID: [_buoy(700, 305, 30)]}
+    wide = {n.config.RED_BALL_CLASS_ID: [_buoy(700, 300, 80)],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(100, 305, 80)]}
     n._find_best_gate(wide)
     assert n.gates_passed == 1
     assert n._gate_passed is True

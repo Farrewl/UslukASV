@@ -316,6 +316,8 @@ class _MissionCfgC(ctypes.Structure):
         ("blue_search_thrust", _D), ("red_box_width_m", _D),
         ("red_dock_distance_m", _D), ("dock_align_thrust", _D),
         ("dock_hold_duration_s", _D), ("search_yaw_rate_rad_s", _D),
+        ("gate_green_left", _I), ("vision_p_gain", _D),
+        ("gate_min_area_ratio", _D), ("gate_max_sep_h_ratio", _D),
     ]
 
 class _MissionC(ctypes.Structure):
@@ -399,6 +401,12 @@ class SafetyCore:
     @property
     def supervisor(self): return int(self._c.supervisor)
     @property
+    def link_age_s(self): return float(self._c.link_age_s)
+    @property
+    def frame_age_s(self): return float(self._c.frame_age_s)
+    @property
+    def cmd_age_s(self): return float(self._c.cmd_age_s)
+    @property
     def status(self):
         return ("DISARMED", "READY", "RUNNING", "FAULT")[max(0, min(3, int(self._c.supervisor)))]
     @property
@@ -467,6 +475,11 @@ class MissionCore:
         c.dock_align_thrust = float(getattr(config, 'DOCK_ALIGN_THRUST', 0.4))
         c.dock_hold_duration_s = float(getattr(config, 'DOCK_HOLD_DURATION_S', 5.0))
         c.search_yaw_rate_rad_s = float(getattr(config, 'SEARCH_YAW_RATE_RAD_S', 0.349066))
+        track = str(getattr(config, 'TRACK', 'B')).strip().upper()
+        c.gate_green_left = 1 if track == 'B' else 0
+        c.vision_p_gain = float(getattr(config, 'VISION_P_GAIN', 1.2))
+        c.gate_min_area_ratio = float(getattr(config, 'GATE_MIN_AREA_RATIO', 0.35))
+        c.gate_max_sep_h_ratio = float(getattr(config, 'GATE_MAX_SEP_H_RATIO', 10.0))
         return self
 
     @property

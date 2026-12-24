@@ -20,6 +20,16 @@ OFFBOARD_RETRY_S = 4.0
 OFFBOARD_HEARTBEAT_S = 0.4
 OFFBOARD_CRITICAL_MASK = (1 << 3) | (1 << 4) | (1 << 5)  # battery/geofence/Rust
 
+def _actuation_mode():
+    """'attitude' (default) atau 'manual' (MANUAL_CONTROL untuk rover differential)."""
+    return (os.environ.get('ASV_ACTUATION_MODE', 'attitude') or 'attitude').strip().lower()
+
+def _manual_k_steer():
+    try:
+        return float(os.environ.get('ASV_MANUAL_K_STEER', '1.5'))
+    except ValueError:
+        return 1.5
+
 def GATE_ORIENTATION_OK(red_cx, green_cx, tol=GATE_ORIENT_LUMINANCE_TOL_PX):
     """Merah harus di kiri hijau. `red_cx - green_cx` negatif bila benar.
 
@@ -272,7 +282,7 @@ class VisionOffboardNavigator:
                 print(f"Warm-up kamera OK, frame {frame.shape[1]}x{frame.shape[0]}")
         self._open_secondary()
 
-        self.processing_width, self.processing_height = 640, 360
+        self.processing_width, self.processing_height = 640, 480
         self.image_center_x = self.processing_width / 2.0
         self.roi_top_y_cutoff = int(self.processing_height * self.config.ROI_TOP_CUTOFF_PERCENT)
 
@@ -438,12 +448,17 @@ class VisionOffboardNavigator:
             0, self.master.target_system, self.master.target_component,
             mask, q, 0.0, 0.0, 0.0, float(thrust)))
 
-    def _set_manual_control(self, surge, yaw):
+    def _set_manual_control(self, surge, steer):
         if not self.master:
             return
-        val = lambda v: max(-1000, min(1000, int(v * 1000)))
+        clamp = lambda v, lo, hi: max(lo, min(hi, int(round(v))))
+        s = max(-1.0, min(1.0, float(surge)))
+        # PX4 rover differential: throttle dibaca dari field z (0..1000 -> -1..+1),
+        # steering dari y (roll); x/r tidak dipakai RoverDifferential.
         self._mav_write("manual", lambda: self.master.mav.manual_control_send(
-            self.master.target_system, val(surge), 0, 0, val(yaw), 0))
+            self.master.target_system, clamp(s * 1000, -1000, 1000),
+            clamp(float(steer) * 1000, -1000, 1000),
+            clamp((s + 1.0) * 500, 0, 1000), 0, 0))
 
     def _disarm(self):
         if not self.master:
@@ -497,7 +512,10 @@ class VisionOffboardNavigator:
         return True
 
     def _offboard_stream(self, now):
-        self._set_attitude_target(0.0, getattr(self, 'current_yaw_rad', 0.0) or 0.0)
+        if _actuation_mode() == 'manual':
+            self._set_manual_control(0.0, 0.0)
+        else:
+            self._set_attitude_target(0.0, getattr(self, 'current_yaw_rad', 0.0) or 0.0)
         last_hb = getattr(self, '_last_hb_tx', 0.0)
         if last_hb <= 0.0 or now - last_hb >= OFFBOARD_HEARTBEAT_S:
             self._send_heartbeat()
@@ -507,27 +525,30 @@ class VisionOffboardNavigator:
         self._offboard_attempts = int(getattr(self, '_offboard_attempts', 0)) + 1
         self._offboard_next_retry = now + OFFBOARD_RETRY_S
         self._offboard_prestream_since = now
-        self._mav_write("set_mode", lambda: self.master.set_mode('OFFBOARD'))
+        mode = 'MANUAL' if _actuation_mode() == 'manual' else 'OFFBOARD'
+        self._mav_write("set_mode", lambda: self.master.set_mode(mode))
         self._mav_write("arm", lambda: self.master.arducopter_arm())
-        print(f"INFO: coba OFFBOARD+arm #{self._offboard_attempts} "
+        print(f"INFO: coba {mode}+arm #{self._offboard_attempts} "
               f"(armed={getattr(self, 'armed', False)}, "
               f"mode={getattr(self, 'flight_mode', None)})")
 
     def _offboard_step(self, now, core):
         """Satu langkah non-blocking dari control loop 30 Hz.
 
-        Pre-stream SET_ATTITUDE_TARGET + HEARTBEAT minimal 1.2 s, lalu minta
-        OFFBOARD+arm. Gagal = coba lagi setelah cooldown; tidak ada sleep panjang.
+        Pre-stream setpoint + HEARTBEAT minimal 1.2 s, lalu minta mode+arm
+        (OFFBOARD untuk attitude, MANUAL untuk rover differential).
+        Gagal = coba lagi setelah cooldown; tidak ada sleep panjang.
         """
+        want_mode = 'MANUAL' if _actuation_mode() == 'manual' else 'OFFBOARD'
         if getattr(self, 'offboard_ready', False):
             mode = (getattr(self, 'flight_mode', '') or '').upper()
-            if (getattr(self, 'armed', False) and mode == 'OFFBOARD'
+            if (getattr(self, 'armed', False) and mode == want_mode
                     and not self._offboard_critical_fault(core)
                     and not getattr(self, '_estop_active', False)
                     and getattr(self, 'state', '') != 'FAULT'):
                 return True
             self._reset_offboard_prep()
-            print("WARN: OFFBOARD/armed tidak valid; reset persiapan.")
+            print(f"WARN: {want_mode}/armed tidak valid; reset persiapan.")
             return False
         if not self._offboard_preconditions(core):
             self._reset_offboard_prep()
@@ -539,11 +560,11 @@ class VisionOffboardNavigator:
                 and now >= getattr(self, '_offboard_next_retry', 0.0)):
             self._request_offboard(now)
         if (getattr(self, 'armed', False)
-                and (getattr(self, 'flight_mode', '') or '').upper() == 'OFFBOARD'):
+                and (getattr(self, 'flight_mode', '') or '').upper() == want_mode):
             self.offboard_ready = True
             if getattr(self, 'state', '') not in ('FAULT', 'DISCONNECTED'):
                 self.state = "RUNNING"
-            print(f"OFFBOARD + ARMED OK (percobaan #{getattr(self, '_offboard_attempts', 0)})")
+            print(f"{want_mode} + ARMED OK (percobaan #{getattr(self, '_offboard_attempts', 0)})")
             return True
         return False
 
@@ -575,12 +596,15 @@ class VisionOffboardNavigator:
                     self.cmd_thrust = 0.0
                 time.sleep(0.1)
                 continue
-            if core.link_age_s > 2.0:
+            link_age = core.link_age_s
+            if math.isfinite(link_age) and link_age > 2.0:
                 if not self.failsafe_active:
                     self.failsafe_active = True
                     print("WARN: telemetri Pixhawk terputus > 2 s; kendali motor dinonaktifkan.")
                     with self._cmd_lock:
                         self.cmd_thrust = 0.0
+                    if _actuation_mode() == 'manual':
+                        self._set_manual_control(0.0, 0.0)
                     self._disarm()
                     self._detach_master()
                 time.sleep(0.1)
@@ -591,6 +615,8 @@ class VisionOffboardNavigator:
 
             if getattr(self, '_estop_active', False) or getattr(self, 'state', '') == 'FAULT':
                 self._reset_offboard_prep()
+                if _actuation_mode() == 'manual':
+                    self._set_manual_control(0.0, 0.0)
                 with self._cmd_lock:
                     self.cmd_thrust = 0.0
                 time.sleep(0.05)
@@ -604,6 +630,8 @@ class VisionOffboardNavigator:
                     self._reset_offboard_prep()
                     ready = False
                 if not ready:
+                    if _actuation_mode() == 'manual':
+                        self._set_manual_control(0.0, 0.0)
                     with self._cmd_lock:
                         self.cmd_thrust = 0.0
                     time.sleep(0.05)
@@ -628,9 +656,14 @@ class VisionOffboardNavigator:
             # B5: command basi / frame tua / fault -> gate Rust menutup thrust.
             if not core.thrust_gate:
                 thrust = 0.0
-            if thrust < -0.05:
+            if _actuation_mode() == 'manual':
+                cur_yaw = getattr(self, 'current_yaw_rad', 0.0) or 0.0
+                err = self._normalize_angle(yaw - cur_yaw)
+                steer = max(-1.0, min(1.0, _manual_k_steer() * err))
+                self._set_manual_control(thrust, steer)
+            elif thrust < -0.05:
                 self._set_attitude_target(0.0, yaw)
-                self._set_manual_control(thrust, yaw)
+                self._set_manual_control(thrust, 0.0)
             else:
                 self._set_attitude_target(thrust, yaw)
             if t0 - self._last_hb_tx >= 1.0:
@@ -1426,8 +1459,13 @@ class VisionOffboardNavigator:
                 th.join(timeout=grace)
 
         if self.master:
+            if _actuation_mode() == 'manual':
+                print("INFO: shutdown MANUAL_CONTROL netral 5x x=0 y=0 z=500")
             for _ in range(5):
-                self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
+                if _actuation_mode() == 'manual':
+                    self._set_manual_control(0.0, 0.0)
+                else:
+                    self._set_attitude_target(0.0, self.current_yaw_rad or 0.0)
                 time.sleep(0.02)
             self._disarm()
 

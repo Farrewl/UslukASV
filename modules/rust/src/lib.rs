@@ -782,6 +782,10 @@ pub struct cf_mission_cfg_t {
     pub dock_align_thrust: f64,
     pub dock_hold_duration_s: f64,
     pub search_yaw_rate_rad_s: f64,
+    pub gate_green_left: i32,      
+    pub vision_p_gain: f64,        
+    pub gate_min_area_ratio: f64,  
+    pub gate_max_sep_h_ratio: f64, 
 }
 
 #[repr(C)]
@@ -835,43 +839,79 @@ pub unsafe extern "C" fn mission_init(m: *mut cf_mission_t) {
     });
 }
 
-fn mission_gate_pair(
+fn mission_gate_pair_ext(
     reds: *const f64, r_cnt: i32, greens: *const f64, g_cnt: i32,
-    vert_tol: f64, out_r: *mut i32, out_g: *mut i32, out_sep: *mut f64,
+    vert_tol: f64, green_left: i32, min_area_ratio: f64, max_sep_h_ratio: f64,
+    out_r: *mut i32, out_g: *mut i32, out_sep: *mut f64,
 ) -> i32 {
     if reds.is_null() || greens.is_null() || r_cnt <= 0 || g_cnt <= 0
         || r_cnt > MISSION_MAX_DETS as i32 || g_cnt > MISSION_MAX_DETS as i32 {
         return 0;
     }
+    let min_ar = if min_area_ratio.is_finite() { min_area_ratio.clamp(0.0, 1.0) } else { 0.0 };
+    let max_sh = if max_sep_h_ratio.is_finite() && max_sep_h_ratio > 0.0 {
+        max_sep_h_ratio
+    } else {
+        f64::INFINITY
+    };
     unsafe {
-    let mut br = -1i32; let mut bg = -1i32; let mut bw = -1.0; let mut bdy = f64::INFINITY;
-    for i in 0..r_cnt as usize {
-        let rcx = *reds.add(i * 5); let rcy = *reds.add(i * 5 + 1);
-        let rh = *reds.add(i * 5 + 3);
-        if !rcx.is_finite() || !rcy.is_finite() || !rh.is_finite() { continue; }
-        for j in 0..g_cnt as usize {
-            let gcx = *greens.add(j * 5); let gcy = *greens.add(j * 5 + 1);
-            let gh = *greens.add(j * 5 + 3);
-            if !gcx.is_finite() || !gcy.is_finite() || !gh.is_finite() { continue; }
-            // merah harus di kiri hijau; toleransi silau 30 px
-            if rcx - gcx > 30.0 { continue; }
-            let dy = (rcy - gcy).abs();
-            let tol = ((rh + gh) * 0.375).clamp(15.0, vert_tol.max(15.0));
-            if dy > tol { continue; }
-            let sep = (rcx - gcx).abs();
-            if sep < 10.0 { continue; }
-            if dy < bdy - 5.0 || ((dy - bdy).abs() <= 5.0 && sep > bw) {
-                br = i as i32; bg = j as i32; bw = sep; bdy = dy;
+        let mut br = -1i32; let mut bg = -1i32; let mut bw = -1.0;
+        let mut best_y = -1.0; let mut best_area = -1.0; let mut bdy = f64::INFINITY;
+        for i in 0..r_cnt as usize {
+            let rcx = *reds.add(i * 5); let rcy = *reds.add(i * 5 + 1);
+            let rh = *reds.add(i * 5 + 3); let ra = *reds.add(i * 5 + 4);
+            if !rcx.is_finite() || !rcy.is_finite() || !rh.is_finite() || !ra.is_finite() { continue; }
+            for j in 0..g_cnt as usize {
+                let gcx = *greens.add(j * 5); let gcy = *greens.add(j * 5 + 1);
+                let gh = *greens.add(j * 5 + 3); let ga = *greens.add(j * 5 + 4);
+                if !gcx.is_finite() || !gcy.is_finite() || !gh.is_finite() || !ga.is_finite() { continue; }
+                // Toleransi silau 30 px; polaritas ikut Track A (merah kiri) / B (hijau kiri)
+                let wrong_side = if green_left != 0 { gcx - rcx > 30.0 } else { rcx - gcx > 30.0 };
+                if wrong_side { continue; }
+                let dy = (rcy - gcy).abs();
+                let tol = ((rh + gh) * 0.375).clamp(6.0, vert_tol.max(6.0));
+                if dy > tol { continue; }
+                let sep = (rcx - gcx).abs();
+                if sep < 10.0 { continue; }
+                let max_a = ra.max(ga);
+                if max_a > 0.0 && (ra.min(ga) / max_a) < min_ar { continue; }
+                let mean_h = 0.5 * (rh + gh);
+                if mean_h > 0.0 && (sep / mean_h) > max_sh { continue; }
+                // Prioritas: pasangan terdekat di depan kapal (area terbesar & y terbawah), lalu dy terkecil
+                let pair_y = rcy.max(gcy);
+                let pair_area = ra + ga;
+                let better = if pair_area > best_area * 1.15 {
+                    true
+                } else if best_area > pair_area * 1.15 {
+                    false
+                } else if pair_y > best_y + 10.0 {
+                    true
+                } else if best_y > pair_y + 10.0 {
+                    false
+                } else {
+                    dy < bdy
+                };
+                if br < 0 || better {
+                    br = i as i32; bg = j as i32; bw = sep;
+                    best_y = pair_y; best_area = pair_area; bdy = dy;
+                }
             }
         }
+        if br >= 0 {
+            if !out_r.is_null() { *out_r = br; }
+            if !out_g.is_null() { *out_g = bg; }
+            if !out_sep.is_null() { *out_sep = bw; }
+            1
+        } else { 0 }
     }
-    if br >= 0 {
-        if !out_r.is_null() { *out_r = br; }
-        if !out_g.is_null() { *out_g = bg; }
-        if !out_sep.is_null() { *out_sep = bw; }
-        1
-    } else { 0 }
-    }
+}
+
+#[allow(dead_code)]
+fn mission_gate_pair(
+    reds: *const f64, r_cnt: i32, greens: *const f64, g_cnt: i32,
+    vert_tol: f64, out_r: *mut i32, out_g: *mut i32, out_sep: *mut f64,
+) -> i32 {
+    mission_gate_pair_ext(reds, r_cnt, greens, g_cnt, vert_tol, 0, 0.0, f64::INFINITY, out_r, out_g, out_sep)
 }
 
 #[no_mangle]
@@ -933,21 +973,28 @@ pub unsafe extern "C" fn mission_select_gate(
         }
         m.single_count = 0;
     }
+    if rn == 0 && gn == 0 {
+        m.single_count = 0;
+    }
     if rn == 0 || gn == 0 { return 0; }
-    if mission_gate_pair(rf.as_ptr(), rn as i32, gf.as_ptr(), gn as i32,
-                         cfg.gate_vertical_tol_px, &mut rr, &mut gg, &mut sep) == 0 {
+    if mission_gate_pair_ext(rf.as_ptr(), rn as i32, gf.as_ptr(), gn as i32,
+                             cfg.gate_vertical_tol_px, cfg.gate_green_left,
+                             cfg.gate_min_area_ratio, cfg.gate_max_sep_h_ratio,
+                             &mut rr, &mut gg, &mut sep) == 0 {
         return 0;
     }
     let pass = sep > cfg.gate_pass_px
-        || (*rf.as_ptr().add(rr as usize * 5 + 1)).max(*gf.as_ptr().add(gg as usize * 5 + 1))
+        || (*rf.as_ptr().add(rr as usize * 5 + 1)).min(*gf.as_ptr().add(gg as usize * 5 + 1))
             > cfg.processing_height - 30.0;
+    let cooling = (now - m.last_gate_pass_t) < cfg.gate_pass_cooldown_s;
     if pass {
-        let cooling = (now - m.last_gate_pass_t) < cfg.gate_pass_cooldown_s;
         if !(m.gate_passed != 0 && cooling) {
             m.gate_passed = 1;
             m.last_gate_pass_t = now;
             m.gates_passed = m.gates_passed.saturating_add(1);
         }
+    } else if !cooling {
+        m.gate_passed = 0;
     }
     if !out_r.is_null() { *out_r = rr; }
     if !out_g.is_null() { *out_g = gg; }
@@ -1000,16 +1047,20 @@ pub unsafe extern "C" fn mission_step(
     m.photo = MPHOTO_NONE;
 
     if m.state == MVISION {
+        let dir = if cfg.gate_green_left != 0 { 1.0 } else { -1.0 };
         if gate_ok {
             if gate_single != 0 {
-                thrust = cfg.thrust_value * 0.5;
+                yaw = nav_normalize_angle(current_yaw + dir * cfg.search_yaw_rate_rad_s * dt);
+                thrust = cfg.search_thrust;
                 status = MSTATUS_BUOY_TRACK;
             } else {
                 let err = gv_yaw_correction(0.0, -gate_error_px, gate_dist, cfg.focal_px);
                 let corr = mission_pid(m, err, dt);
-                let fuzzy_dist = gate_dist * (cfg.fuzzy_ref_gate_width_m / cfg.gate_width_m.max(1e-6));
-                let gain = fuzzy_gate_p_gain(fuzzy_dist, (err * cfg.focal_px).abs());
-                yaw = nav_normalize_angle(current_yaw + corr * gain);
+                let g = cfg.vision_p_gain;
+                let gain = if g.is_finite() && g > 0.0 { g.clamp(0.5, 1.5) } else { 1.0 };
+                let limit = m.yaw_pid.output_limit.abs();
+                let corr = (corr * gain).clamp(-limit, limit);
+                yaw = nav_normalize_angle(current_yaw + corr);
                 thrust = cfg.thrust_value;
                 status = MSTATUS_GATE_TRACK;
                 if gate_dist < 2.0 && cfg.mission_enabled != 0 && m.gate_passed != 0 {
@@ -1019,7 +1070,7 @@ pub unsafe extern "C" fn mission_step(
                 }
             }
         } else {
-            yaw = nav_normalize_angle(current_yaw + cfg.search_yaw_rate_rad_s * dt);
+            yaw = nav_normalize_angle(current_yaw + dir * cfg.search_yaw_rate_rad_s * dt);
             thrust = cfg.search_thrust;
             status = MSTATUS_GATE_SEARCH;
         }
@@ -1218,6 +1269,172 @@ mod core_tests {
             let ok = mission_select_gate(&mut m, &cfg, red.as_ptr(), 1, green.as_ptr(), 1,
                                          1.0, &mut r, &mut g, &mut single, &mut dist);
             assert_eq!(ok, 0);
+        }
+    }
+
+    fn mission_cfg_fixture(green_left: i32) -> cf_mission_cfg_t {
+        unsafe {
+            let mut cfg = core::mem::zeroed::<cf_mission_cfg_t>();
+            cfg.mission_enabled = 1;
+            cfg.thrust_value = 0.8;
+            cfg.search_thrust = 0.1;
+            cfg.gate_width_m = 2.0;
+            cfg.fuzzy_ref_gate_width_m = 2.0;
+            cfg.focal_px = 458.0;
+            cfg.processing_height = 480.0;
+            cfg.gate_vertical_tol_px = 110.0;
+            cfg.gate_pass_px = 500.0;
+            cfg.gate_pass_cooldown_s = 3.0;
+            cfg.min_buoy_area_px = 40.0;
+            cfg.search_yaw_rate_rad_s = 0.5;
+            cfg.gate_green_left = green_left;
+            cfg.vision_p_gain = 1.2;
+            cfg.gate_min_area_ratio = 0.35;
+            cfg.gate_max_sep_h_ratio = 10.0;
+            cfg
+        }
+    }
+
+    #[test]
+    fn mission_gate_polarity_track_a_and_b() {
+        unsafe {
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            let mut r = -1; let mut g = -1; let mut s = 0; let mut d = 0.0;
+            // Track A (green_left = 0): merah kiri, hijau kanan diterima
+            let cfg_a = mission_cfg_fixture(0);
+            mission_init(&mut m);
+            let red_l = [250.0, 300.0, 22.0, 22.0, 500.0];
+            let grn_r = [450.0, 302.0, 22.0, 22.0, 500.0];
+            assert_eq!(mission_select_gate(&mut m, &cfg_a, red_l.as_ptr(), 1, grn_r.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            // kebalikannya ditolak
+            mission_init(&mut m);
+            assert_eq!(mission_select_gate(&mut m, &cfg_a, grn_r.as_ptr(), 1, red_l.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 0);
+            // Track B (green_left = 1): hijau kiri, merah kanan diterima
+            let cfg_b = mission_cfg_fixture(1);
+            mission_init(&mut m);
+            assert_eq!(mission_select_gate(&mut m, &cfg_b, grn_r.as_ptr(), 1, red_l.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!((r, g), (0, 0));
+            // kebalikannya ditolak
+            mission_init(&mut m);
+            assert_eq!(mission_select_gate(&mut m, &cfg_b, red_l.as_ptr(), 1, grn_r.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 0);
+        }
+    }
+
+    #[test]
+    fn mission_gate_pair_prefers_near_big_pair() {
+        unsafe {
+            let cfg = mission_cfg_fixture(1); // Track B: hijau kiri, merah kanan
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            // pasangan jauh (area kecil, dy 2) diletakkan lebih dulu
+            let reds = [
+                373.0, 205.0, 13.0, 13.0, 208.0, // jauh, lintas gerbang
+                410.0, 211.0, 24.0, 24.0, 600.0, // dekat, besar
+            ];
+            let greens = [
+                480.0, 207.0, 13.0, 13.0, 200.0, // jauh, lintas gerbang
+                230.0, 215.0, 24.0, 24.0, 580.0, // dekat, besar
+            ];
+            let mut r = -1; let mut g = -1; let mut s = 0; let mut d = 0.0;
+            assert_eq!(mission_select_gate(&mut m, &cfg, reds.as_ptr(), 2, greens.as_ptr(), 2,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!((r, g), (1, 1));
+            assert!((d - 2.0 * 458.0 / 180.0).abs() < 1e-6);
+            // area ratio terlalu timpang -> ditolak
+            mission_init(&mut m);
+            let r_bad = [410.0, 211.0, 24.0, 24.0, 600.0];
+            let g_bad = [230.0, 215.0, 24.0, 24.0, 100.0];
+            assert_eq!(mission_select_gate(&mut m, &cfg, r_bad.as_ptr(), 1, g_bad.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 0);
+            // sep/mean_h terlalu besar -> ditolak
+            mission_init(&mut m);
+            let r_far = [600.0, 300.0, 12.0, 12.0, 300.0];
+            let g_far = [300.0, 300.0, 12.0, 12.0, 300.0];
+            assert_eq!(mission_select_gate(&mut m, &cfg, r_far.as_ptr(), 1, g_far.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 0);
+        }
+    }
+
+    #[test]
+    fn mission_step_gate_gain_clamped() {
+        unsafe {
+            let mut cfg = mission_cfg_fixture(1);
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            let mut thrust = 0.0; let mut yaw = 0.0; let mut status = 0;
+            let st = mission_step(&mut m, &cfg, 5.0, 165.0, 0, 0.0, 0.0, 0.0,
+                                  1.0, 0.05, 0.0,
+                                  &mut thrust, &mut yaw, &mut status);
+            assert_eq!(st, MVISION);
+            assert_eq!(status, MSTATUS_GATE_TRACK);
+            assert!((thrust - cfg.thrust_value).abs() < 1e-9);
+            let delta = nav_normalize_angle(yaw);
+            assert!(delta > 0.0);
+            assert!((delta - m.yaw_pid.output_limit).abs() < 1e-9);
+            assert!(delta < 49.0f64.to_radians());
+
+            // gain non-finite / <= 0 -> fallback 1.0, tetap di bawah output_limit
+            for bad in [f64::NAN, f64::INFINITY, 0.0, -2.0] {
+                cfg.vision_p_gain = bad;
+                mission_init(&mut m);
+                let st = mission_step(&mut m, &cfg, 5.0, 165.0, 0, 0.0, 0.0, 0.0,
+                                      1.0, 0.05, 0.0,
+                                      &mut thrust, &mut yaw, &mut status);
+                assert_eq!(st, MVISION);
+                assert_eq!(status, MSTATUS_GATE_TRACK);
+                let delta = nav_normalize_angle(yaw);
+                assert!(delta > 0.5 && delta < m.yaw_pid.output_limit);
+            }
+        }
+    }
+
+    #[test]
+    fn mission_gate_pass_hysteresis_and_single_reset() {
+        unsafe {
+            let cfg = mission_cfg_fixture(1);
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            let mut r = -1; let mut g = -1; let mut s = 0; let mut d = 0.0;
+            // hanya satu pelampung lewat batas bawah (454/455 > 450), satunya belum
+            let red_one = [410.0, 455.0, 24.0, 24.0, 600.0];
+            let grn_low = [230.0, 448.0, 24.0, 24.0, 580.0];
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_one.as_ptr(), 1, grn_low.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gate_passed, 0);
+            assert_eq!(m.gates_passed, 0);
+            // keduanya lewat batas bawah -> pass
+            let red_hi = [410.0, 456.0, 24.0, 24.0, 600.0];
+            let grn_hi = [230.0, 455.0, 24.0, 24.0, 580.0];
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gate_passed, 1);
+            assert_eq!(m.gates_passed, 1);
+            // cooldown: tidak menambah gates_passed
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           2.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 1);
+            // pass hilang & cooling selesai -> gate_passed kembali 0
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_one.as_ptr(), 1, grn_low.as_ptr(), 1,
+                                           5.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gate_passed, 0);
+            assert_eq!(m.gates_passed, 1);
+
+            // single_count reset saat kedua warna kosong
+            let gonly = [230.0, 300.0, 24.0, 24.0, 580.0];
+            let none = [0.0f64; 5];
+            for i in 0..3 {
+                let ok = mission_select_gate(&mut m, &cfg, none.as_ptr(), 0, gonly.as_ptr(), 1,
+                                              10.0 + i as f64, &mut r, &mut g, &mut s, &mut d);
+                assert_eq!(ok, if i == 2 { 1 } else { 0 });
+            }
+            assert_eq!(m.single_count, 3);
+            assert_eq!(mission_select_gate(&mut m, &cfg, none.as_ptr(), 0, none.as_ptr(), 0,
+                                           20.0, &mut r, &mut g, &mut s, &mut d), 0);
+            assert_eq!(m.single_count, 0);
         }
     }
 
