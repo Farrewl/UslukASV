@@ -8,8 +8,10 @@ from . import rust_core as rc
 from . import camera as cam_mod
 from . import mavlink as mav_mod
 from .vision import OnnxYOLO as YOLO
+from .waypoint_guide import WaypointGuide
 from pymavlink import mavutil
 import time, math, cv2, base64, threading, json, datetime
+import numpy as np
 import os
 
 GATE_ORIENT_LUMINANCE_TOL_PX = 30.0
@@ -186,8 +188,16 @@ class VisionOffboardNavigator:
         self._main_read_fail = 0
         self.cap2 = None
         self.secondary_frame = None
+        self.secondary_frame_full = None
+        self.secondary_ts = 0.0
         self.secondary_index = None
         self.camera_index = None
+        self.gps_last_t = None
+        self.guide = None
+        self._guide_timeout = False
+        self._gate_last_seen_t = None
+        self.capture_payload = {}
+        self._last_box_conf = None
         self._cam_missing_logged = False
         self._mav_missing_logged = False
         # cap dipakai main loop dan thread retry -> wajib dikunci
@@ -248,6 +258,11 @@ class VisionOffboardNavigator:
         if not rc.AVAILABLE:
             raise RuntimeError(rc._BUILD_HINT)
         print(f"Core Rust aktif: {rc.LIB_PATH}")
+        try:
+            self.guide = WaypointGuide(self.config)
+        except Exception as e:
+            self.guide = None
+            print(f"WARN: WaypointGuide gagal dimuat: {e}")
         self.redis_client = hub.get_bus()
 
         try:
@@ -330,6 +345,8 @@ class VisionOffboardNavigator:
                     label="CAM 1", quiet=True)
                 if cap is not None:
                     self._attach_camera(cap, idx)
+            if self.cap2 is None and getattr(self.config, 'SECONDARY_CAMERA_INDEX', None) is not None:
+                self._open_secondary()
             self._retry_stop.wait(4.0)
 
     def _attach_master(self, master, label):
@@ -794,6 +811,7 @@ class VisionOffboardNavigator:
                     self.current_yaw_rad = self.ekf.heading()
             elif t == 'GLOBAL_POSITION_INT':
                 self.current_lat, self.current_lon = msg.lat / 1e7, msg.lon / 1e7
+                self.gps_last_t = time.monotonic()
             elif t == 'HEARTBEAT':
                 was_armed = getattr(self, 'armed', False)
                 self.last_hb_rx = time.monotonic()
@@ -933,6 +951,19 @@ class VisionOffboardNavigator:
                 ok, frame = False, None
         return ok, frame
 
+    def _update_guide(self, now):
+        """Perbarui frame lokal ALOS dari GPS + anchor start."""
+        g = getattr(self, 'guide', None)
+        if g is None:
+            return
+        lat, lon = getattr(self, 'current_lat', None), getattr(self, 'current_lon', None)
+        yaw = getattr(self, 'current_yaw_rad', None)
+        if lat is not None and lon is not None and yaw is not None:
+            g.set_anchor(now, yaw, lat, lon)
+        age = (time.monotonic() - self.gps_last_t) if getattr(self, 'gps_last_t', None) else 1e9
+        g.update_position(lat, lon, age)
+        g.advance_progress()
+
     # ============================================================ main run
     def _wait_ready(self):
         """Tunggu telemetri + kamera valid, dibatasi READY_TIMEOUT_S."""
@@ -993,6 +1024,7 @@ class VisionOffboardNavigator:
                 self.last_loop_t = now
                 self._publish_telemetry()
                 self._update_secondary()
+                self._update_guide(now)
                 inst_fps = 1.0 / max(dt, 0.001)
                 self._fps = (self._fps * 0.8 + inst_fps * 0.2) if self._fps > 0 else inst_fps
                 self._fps = min(60.0, self._fps)
@@ -1035,6 +1067,9 @@ class VisionOffboardNavigator:
                 if "BOX" in self.current_state: model = self.box_model
                 if "RED" in self.current_state: model = self.red_dock_model
                 if "BLUE" in self.current_state: model = self.blue_box_model
+                if ("RED" in self.current_state
+                        and str(getattr(self.config, 'DOCK_DETECTOR', 'yolo')).lower() == 'hsv_blue'):
+                    model = None
                 detections = self._detect_objects(frame, model)
 
                 # ---- state timeout / camera fault ----
@@ -1090,7 +1125,17 @@ class VisionOffboardNavigator:
         if state != self.current_state:
             self.current_state = state
             self.state_started_at = time.time()
-            print(f"STATE -> {state}")
+            now_t = time.time()
+            g = getattr(self, 'guide', None)
+            x = getattr(g, 'd', None) if g is not None else None
+            y = getattr(g, 's', None) if g is not None else None
+            yaw = getattr(self, 'current_yaw_rad', None)
+            yaw_s = None if yaw is None else round(math.degrees(yaw), 1)
+            extra = (f" t={now_t:.3f} x={None if x is None else round(x, 2)} "
+                     f"y={None if y is None else round(y, 2)} yaw={yaw_s}")
+            print(f"STATE -> {state}{extra}", flush=True)
+            print(f"FSM_TRANS t={now_t:.3f} x={None if x is None else round(x, 2)} "
+                  f"y={None if y is None else round(y, 2)} yaw={yaw_s} state={state}", flush=True)
             if self.redis_client:
                 self.redis_client.publish(self.config.MISSION_CHANNEL,
                                           json.dumps({"type": "mission_update", "state_name": state}))
@@ -1100,6 +1145,7 @@ class VisionOffboardNavigator:
         "APPROACH_BOX_ALIGN": 3, "RETREAT": 4, "APPROACH_BLUE_BOX_SEARCH": 5,
         "APPROACH_BLUE_BOX_ALIGN": 6, "APPROACH_RED_BOX_SEARCH": 7,
         "APPROACH_RED_BOX_ALIGN": 8, "RED_BOX_DOCKED": 9, "MISSION_COMPLETE": 10,
+        "MRECOVER_REVERSE": 11,
     }
     FSM_ID_STATES = {v: k for k, v in FSM_STATE_IDS.items()}
     FSM_STATUS = {0: "VISION_NAV", 1: "GATE_SEARCH", 2: "GATE_TRACK",
@@ -1115,39 +1161,76 @@ class VisionOffboardNavigator:
         gate_err = 0.0
         box_offset = 0.0
         box_present = False
+        box_conf = None
+        guide = getattr(self, 'guide', None)
 
         if state_id == 0:
             gate, gate_dist = self._find_best_gate(dets)
             core.sync_gate_state(self._gate_passed, self._last_gate_pass_t,
                                  getattr(self, 'gates_passed', 0))
             if gate:
+                self._gate_last_seen_t = now
+                self._guide_timeout = False
                 if gate[0] is gate[1]:
                     gate_single = True
                 else:
                     gate_err = ((gate[0]['cx'] + gate[1]['cx']) / 2.0
                                 - self.image_center_x)
+            # Pasca-Gate10: minta transisi misi hanya dari posisi lokal dekat area misi;
+            # count 8/9 diterima, count kecil tidak.
+            if (getattr(self.config, 'MISSION_ENABLED', False) and guide is not None
+                    and getattr(guide, 'enabled', False)
+                    and not getattr(guide, 'post_gate10_entered', False)
+                    and guide.near_gate10()):
+                min_g = int(getattr(self.config, 'MISSION_GATE_MIN_PASSED', 8))
+                req = 1 if getattr(self, 'gates_passed', 0) >= min_g else 2
+                guide.enter_post_gate10()
+                if hasattr(core, 'request_box'):
+                    core.request_box(req)
         elif state_id in (2, 3):
             box = self._find_best_box(dets, self.config.GREEN_BOX_CLASS_ID)
+            if box and not self._box_color_ok(frame, box, 'green'):
+                box = None
+            if box is None:
+                box = self._detect_color_box(frame, 'green')
             if box:
                 box_present = True
+                box_conf = box.get('conf')
                 box_dist = self._get_distance_to_box(
                     box, self.config.BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
                 box_offset = box['cx'] - self.image_center_x
         elif state_id in (5, 6):
-            blue = self._detect_objects(frame, self.blue_box_model)
+            blue = dets if dets else self._detect_objects(frame, self.blue_box_model)
             box = self._find_best_box(blue, self.config.BLUE_BOX_CLASS_ID, True)
+            if box and not self._box_color_ok(frame, box, 'blue'):
+                box = None
+            if box is None:
+                box = self._detect_color_box(frame, 'blue')
             if box:
                 box_present = True
+                box_conf = box.get('conf')
                 box_dist = self._get_distance_to_box(
                     box, self.config.BLUE_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
                 box_offset = box['cx'] - self.image_center_x
         elif state_id in (7, 8):
-            red_box = self._find_best_box(dets, self.config.RED_BOX_CLASS_ID, True)
-            if red_box:
-                box_present = True
-                red_dist = self._get_distance_to_box(
-                    red_box, self.config.RED_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
-                box_offset = red_box['cx'] - self.image_center_x
+            if guide is not None and getattr(guide, 'mission_route', False):
+                guide.skip_to_dock()
+            if str(getattr(self.config, 'DOCK_DETECTOR', 'yolo')).lower() == 'hsv_blue':
+                red_box = self._detect_dock_blue(frame)
+                if red_box:
+                    box_present = True
+                    box_conf = red_box.get('conf')
+                    red_dist = float(red_box.get('distance', float('inf')))
+                    box_offset = red_box['cx'] - self.image_center_x
+            else:
+                red_box = self._find_best_box(dets, self.config.RED_BOX_CLASS_ID, True)
+                if red_box:
+                    box_present = True
+                    box_conf = red_box.get('conf')
+                    red_dist = self._get_distance_to_box(
+                        red_box, self.config.RED_BOX_WIDTH_METERS, self.config.FOCAL_LENGTH_PX)
+                    box_offset = red_box['cx'] - self.image_center_x
+        self._last_box_conf = box_conf
 
         # FSM box search hanya butuh ada/tidak; jarak inf tetap dianggap ada.
         box_in = box_dist
@@ -1190,15 +1273,58 @@ class VisionOffboardNavigator:
         if new_state != self.current_state:
             self._set_state_and_publish(new_state)
         if photo == 1:
-            self._request_photo(frame, "green")
+            self._request_photo(frame, "green", box_conf)
         elif photo == 2:
-            self._request_photo(frame, "blue")
+            self._request_photo(frame, "blue", box_conf)
         if st == 10:
             status = "FINISHED"
         elif st == 0:
             status = self.FSM_STATUS.get(st_code, "VISION_NAV")
         else:
             status = new_state
+
+        # Opsi 2a: ALOS memandu saat target visual tidak ada (bukan saat handover).
+        # Code 3 = fallback timeout -> biarkan GATE_SEARCH Rust (SEARCH_THRUST=0.1).
+        guide_override = None
+        buoys_visible = bool(dets.get(self.config.RED_BALL_CLASS_ID))
+        buoys_visible = buoys_visible or bool(dets.get(self.config.GREEN_BALL_CLASS_ID))
+        if guide is not None and getattr(guide, 'enabled', False) and not getattr(self, '_guide_timeout', False):
+            gcfg = getattr(guide, 'cfg', {}) or {}
+            if (state_id == 0 and not gate and st == 0 and not buoys_visible
+                    and gcfg.get('gate_guide_enabled', False)):
+                last_seen = getattr(self, '_gate_last_seen_t', None)
+                lost_s = 0.0 if last_seen is None else max(0.0, now - last_seen)
+                res = guide.step(actual_yaw, dt, now, lost_s)
+                if res is not None:
+                    if res.get('code') == 3:
+                        self._guide_timeout = True
+                    elif res.get('code') in (1, 2, 4):
+                        guide_override = res
+                        status = ("GUIDE_LOCAL" if res.get('code') == 1 else
+                                  "GUIDE_FALLBACK" if res.get('code') == 2 else "GUIDE_DONE")
+                        self._dbg_gate(f"guide code={res.get('code')} tag={res.get('tag')} "
+                                       f"tgt={res.get('target')} s={guide.s:.2f} d={guide.d:.2f} "
+                                       f"yaw={math.degrees(actual_yaw):.1f} cmd={math.degrees(res.get('yaw', 0.0)):.1f}")
+            elif state_id in (2, 5, 7) and not box_present and ((state_id != 7) or not red_box):
+                if not getattr(guide, 'mission_route', False):
+                    guide.enter_post_gate10()
+                res = guide.step(actual_yaw, dt, now, 0.0)
+                if res is not None:
+                    if res.get('code') == 3:
+                        self._guide_timeout = True
+                    elif res.get('code') in (1, 2, 4):
+                        guide_override = res
+                        status = ("GUIDE_LOCAL" if res.get('code') == 1 else
+                                  "GUIDE_FALLBACK" if res.get('code') == 2 else "GUIDE_DONE")
+                        self._dbg_gate(f"guide mission code={res.get('code')} tag={res.get('tag')} "
+                                       f"tgt={res.get('target')} s={guide.s:.2f} d={guide.d:.2f} "
+                                       f"yaw={math.degrees(actual_yaw):.1f} cmd={math.degrees(res.get('yaw', 0.0)):.1f}")
+        if guide_override is not None:
+            thrust = float(guide_override.get('thrust', thrust))
+            target_yaw = float(guide_override.get('yaw', target_yaw))
+            if not (math.isfinite(thrust) and math.isfinite(target_yaw)):
+                thrust, target_yaw = 0.0, actual_yaw
+                status = "RUST_FAULT"
         if status in search_statuses:
             # clamp akhir ke +-30 deg dari yaw aktual (anti-windup)
             off = self._normalize_angle(target_yaw - actual_yaw)
@@ -1213,30 +1339,180 @@ class VisionOffboardNavigator:
         return thrust, target_yaw, status, gate, box, red_box, gate_dist, box_dist, red_dist
 
     # ============================================================ vision
-    def _request_photo(self, frame, kind):
+    def _request_photo(self, frame, kind, box_conf=None):
         if getattr(self, 'photo_thread', None) and self.photo_thread.is_alive():
             return
+        if frame is None:
+            return
         f = frame.copy()
-        meta = {"ts_utc": datetime.datetime.utcnow().isoformat() + "Z",
+        sec = getattr(self, 'secondary_frame_full', None)
+        if sec is not None:
+            try:
+                sec = sec.copy()
+            except Exception:
+                sec = None
+        now_ts = time.time()
+        ts_iso = datetime.datetime.utcnow().isoformat() + "Z"
+        meta = {"timestamp": now_ts, "ts_utc": ts_iso,
                 "lat": self.current_lat, "lon": self.current_lon,
-                "yaw_deg": None if self.current_yaw_rad is None else math.degrees(self.current_yaw_rad),
+                "hdg": None if self.current_yaw_rad is None else math.degrees(self.current_yaw_rad),
+                "sog": getattr(self, 'current_groundspeed', None),
+                "box_conf": None if box_conf is None else float(box_conf),
                 "kind": kind}
         self.photo_thread = threading.Thread(
-            target=self._photo_worker, args=(f, meta, kind), daemon=True)
+            target=self._photo_worker, args=(f, sec, meta, kind), daemon=True)
         self.photo_thread.start()
 
-    def _photo_worker(self, frame, meta, kind):
+    def _save_capture_file(self, frame, prefix, cam_source, meta, ts_tag):
+        os.makedirs(self.config.CAPTURES_DIR, exist_ok=True)
+        row = dict(meta)
+        row.update({"cam_source": cam_source, "timestamp": meta.get("timestamp"),
+                    "lat": meta.get("lat"), "lon": meta.get("lon"),
+                    "hdg": meta.get("hdg"), "sog": meta.get("sog"),
+                    "box_conf": meta.get("box_conf")})
+        name = os.path.join(self.config.CAPTURES_DIR, f"{prefix}_{cam_source}_{ts_tag}.jpg")
+        ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if not ok:
+            return None, None, None
+        with open(name, 'wb') as fp:
+            fp.write(buf.tobytes())
+        with open(name.replace('.jpg', '.json'), 'w') as fp:
+            json.dump(row, fp)
+        return name, base64.b64encode(buf.tobytes()).decode(), row
+
+    def _photo_worker(self, frame, secondary, meta, kind):
         if frame is None:
             return
         try:
-            os.makedirs(self.config.CAPTURES_DIR, exist_ok=True)
-            name = os.path.join(self.config.CAPTURES_DIR, f"{kind}_{int(time.time())}.jpg")
-            cv2.imwrite(name, frame)
-            with open(name.replace(".jpg", ".json"), "w") as fp:
-                json.dump(meta, fp)
-            print(f"Foto tersimpan: {name}")
+            ts_tag = int(meta.get('timestamp', time.time()) * 1000)
+            prefix = 'surface' if kind == 'green' else 'underwater'
+            name1, b64_1, row1 = self._save_capture_file(frame, prefix, 'cam1', meta, ts_tag)
+            if name1:
+                print(f"Foto tersimpan: {name1}")
+            cap = getattr(self, 'capture_payload', None)
+            if cap is None:
+                cap = self.capture_payload = {}
+            if b64_1:
+                cap[f"{prefix}_capture"] = b64_1
+                cap[f"{prefix}_capture_meta"] = row1
+            if secondary is not None:
+                ts_sec = getattr(self, 'secondary_ts', 0.0) or 0.0
+                fresh = (ts_sec > 0.0 and (time.monotonic() - ts_sec) <= 1.0)
+                if fresh:
+                    name2, b64_2, row2 = self._save_capture_file(
+                        secondary, prefix, 'cam2', meta, ts_tag)
+                    if name2:
+                        print(f"Foto tersimpan: {name2}")
+                        cap[f"{prefix}_capture_cam2"] = b64_2
+                        cap[f"{prefix}_capture_cam2_meta"] = row2
         except Exception as e:
             print(f"Gagal simpan foto: {e}")
+
+    def _box_color_ok(self, frame, box, kind):
+        try:
+            x1, y1, x2, y2 = box['box']
+            x1 = max(0, min(frame.shape[1] - 1, int(x1)))
+            x2 = max(0, min(frame.shape[1] - 1, int(x2)))
+            y1 = max(0, min(frame.shape[0] - 1, int(y1)))
+            y2 = max(0, min(frame.shape[0] - 1, int(y2)))
+            if x2 - x1 < 3 or y2 - y1 < 3:
+                return False
+            hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+            h = float(np.median(hsv[:, :, 0]))
+            s = float(np.median(hsv[:, :, 1]))
+            return (40.0 <= h <= 90.0 and s > 50.0) if kind == 'green' else (90.0 <= h <= 140.0 and s > 50.0)
+        except Exception:
+            return False
+
+    def _detect_color_box(self, frame, kind):
+        """Fallback domain-sim: deteksi kotak hijau/biru dengan HSV."""
+        try:
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            if kind == 'green':
+                mask = cv2.inRange(hsv, (40, 70, 25), (90, 255, 255))
+            else:
+                mask = cv2.inRange(hsv, (90, 150, 30), (140, 255, 190))
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k)
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            best = None
+            for c in contours:
+                area = cv2.contourArea(c)
+                if area < 180:
+                    continue
+                x, y, w, h = cv2.boundingRect(c)
+                if w < 8 or h < 6:
+                    continue
+                if y + h >= frame.shape[0] - 2:
+                    continue
+                rect_area = max(1.0, float(w * h))
+                if area / rect_area < 0.35:
+                    continue
+                if best is None or area > best[0]:
+                    best = (area, x, y, w, h)
+            if best is None:
+                return None
+            area, x, y, w, h = best
+            return {'cx': int(x + w / 2), 'cy': int(y + h / 2),
+                    'box': (int(x), int(y), int(x + w), int(y + h)),
+                    'area': int(area), 'conf': None}
+        except Exception:
+            return None
+
+    def _detect_dock_blue(self, frame):
+        """Fallback docking HSV untuk 3 bola biru (sementara, bukan YOLO lomba)."""
+        try:
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            mask = cv2.inRange(hsv, (100, 150, 190), (130, 255, 255))
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            blobs = []
+            for c in contours:
+                area = cv2.contourArea(c)
+                if area < 20:
+                    continue
+                x, y, w, h = cv2.boundingRect(c)
+                if w < 3 or h < 3:
+                    continue
+                blobs.append({'cx': int(x + w / 2), 'cy': int(y + h / 2),
+                              'box': (int(x), int(y), int(x + w), int(y + h)),
+                              'area': int(area), 'w': int(w), 'h': int(h),
+                              'conf': 1.0})
+            if not blobs:
+                return None
+            mode = str(getattr(self.config, 'DOCK_MODE', 'box')).lower()
+            if mode == 'balls':
+                # pilih maksimal 3 blob terbesar yang berdekatan (deretan 3 bola)
+                # Bola bisa sangat besar saat kontak; kotak biru umumnya satu blob
+                # persegi panjang, jadi syarat utama = minimal 2 blob bulat.
+                blobs = [b for b in blobs
+                         if 0.45 <= (b['w'] / max(1.0, float(b['h']))) <= 2.2]
+                if len(blobs) < 2:
+                    return None
+                blobs.sort(key=lambda b: b['area'], reverse=True)
+                anchors = blobs[:3]
+                xs1 = min(b['box'][0] for b in anchors)
+                ys1 = min(b['box'][1] for b in anchors)
+                xs2 = max(b['box'][2] for b in anchors)
+                ys2 = max(b['box'][3] for b in anchors)
+                w = max(1, xs2 - xs1); h = max(1, ys2 - ys1)
+                diam_px = max(1.0, sum((b['w'] + b['h']) / 2.0 for b in anchors) / len(anchors))
+                dist = rc.estimate_distance(diam_px, float(getattr(
+                    self.config, 'DOCK_BALL_DIAMETER_M', 0.2)), self.config.FOCAL_LENGTH_PX)
+                return {'cx': int((xs1 + xs2) / 2), 'cy': int((ys1 + ys2) / 2),
+                        'box': (int(xs1), int(ys1), int(xs2), int(ys2)),
+                        'area': int(w * h), 'conf': 1.0, 'distance': dist,
+                        'n_balls': len(anchors)}
+            b = max(blobs, key=lambda z: z['area'])
+            dist = rc.estimate_distance(float(b['w']), float(getattr(
+                self.config, 'DOCK_BALL_DIAMETER_M', 0.2)), self.config.FOCAL_LENGTH_PX)
+            return {'cx': b['cx'], 'cy': b['cy'], 'box': b['box'], 'area': b['area'],
+                    'conf': 1.0, 'distance': dist}
+        except Exception:
+            return None
 
     def _detect_objects(self, frame, model):
         self.frame_counter += 1
@@ -1360,6 +1636,24 @@ class VisionOffboardNavigator:
                              getattr(self, '_last_gate_pass_t', 0.0),
                              getattr(self, 'gates_passed', 0))
         now = time.time()
+        guide = getattr(self, 'guide', None)
+        if (guide is not None and getattr(guide, 'enabled', False)
+                and getattr(guide, 'anchor_lat', None) is not None):
+            yaw_now = getattr(self, 'current_yaw_rad', None)
+            if yaw_now is None:
+                yaw_now = 0.0
+            # Jangan tolak gate dekat saat sedang menikung: heading segmen
+            # corner memang masih jauh dari haluan kapal. Anti cross-lock tetap
+            # aktif di leg lurus (queue kosong).
+            gcfg = getattr(guide, 'cfg', {}) or {}
+            if (gcfg.get('gate_guide_enabled', False)
+                    and gcfg.get('heading_cone_enabled', False)
+                    and not getattr(guide, 'corner_queue', None)
+                    and not guide.heading_cone_ok(yaw_now, guide.leg_heading_for())):
+                self._dbg_gate(f"cone reject gate psi={math.degrees(guide.leg_heading_for()):.1f} "
+                               f"yaw={math.degrees(yaw_now):.1f} s={getattr(guide, 's', 0.0):.2f} "
+                               f"d={getattr(guide, 'd', 0.0):.2f}")
+                return None, float('inf')
         track = getattr(self, '_gate_track', None)
         if (track is not None and not track.get('passed')
                 and now - track['t'] < 0.8
@@ -1560,12 +1854,15 @@ class VisionOffboardNavigator:
         if self.secondary_frame is not None:
             _, sbuf = cv2.imencode('.jpg', self.secondary_frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
             secondary_b64 = base64.b64encode(sbuf).decode()
-        self.redis_client.publish(self.config.VISION_CHANNEL, json.dumps({
+        payload = {
             "type": "vision_update",
             "frame_base64": base64.b64encode(buf).decode(),
             "secondary_base64": secondary_b64,
             "buoy_counts": counts, "info": info,
-        }))
+        }
+        for k, v in (getattr(self, 'capture_payload', {}) or {}).items():
+            payload[k] = v
+        self.redis_client.publish(self.config.VISION_CHANNEL, json.dumps(payload))
 
     def _start_mav_forwarder(self):
         if self.forwarder:
@@ -1612,37 +1909,48 @@ class VisionOffboardNavigator:
                 self.running = False
 
     def _open_secondary(self):
-        if self.cap2 is not None:
-            self._release_camera(self.cap2)
-            self.cap2 = None
+        if getattr(self, 'cap2', None) is not None:
+            return
         target = getattr(self.config, 'SECONDARY_CAMERA_INDEX', None)
-        if target is None or self.camera_index is None:
+        if target is None or getattr(self, 'camera_index', None) is None:
             self.secondary_index = None
             return
         if cam_mod.is_metadata_companion(target, self.camera_index):
             self.secondary_index = None
             return
-        self.cap2, self.secondary_index = cam_mod.open_camera(
+        cap2, idx2 = cam_mod.open_camera(
             target, self.config.FRAME_WIDTH,
-            self.config.FRAME_HEIGHT, self.config.CAMERA_FPS,
+            self.config.FRAME_HEIGHT, min(15, int(getattr(self.config, 'CAMERA_FPS', 10))),
             exclude=self.camera_index, label="CAM 2", quiet=True)
-        self.cap2 = self._camera_grabber(self.cap2)
+        if cap2 is not None:
+            cap2 = self._camera_grabber(cap2)
+        self.cap2, self.secondary_index = cap2, idx2
         if self.cap2 is None:
             print("INFO: CAM 2 belum terdeteksi; lanjut kamera utama.")
+        else:
+            self.secondary_ts = 0.0
+            print(f"INFO: CAM 2 terhubung: {idx2}")
 
     def _update_secondary(self):
-        if self.cap2 is None:
+        if getattr(self, 'cap2', None) is None:
             return
-        ok, frame = self.cap2.read()
+        try:
+            ok, frame = self.cap2.read()
+        except Exception:
+            ok, frame = False, None
         if not ok or frame is None:
             self._release_camera(self.cap2)
             self.cap2 = None
             self.secondary_frame = None
+            self.secondary_frame_full = None
+            self.secondary_ts = 0.0
             print("INFO: kamera kedua terputus.")
             return
         if self.flip_camera:
             frame = cv2.flip(frame, 1)
+        self.secondary_frame_full = frame
         self.secondary_frame = cv2.resize(frame, (320, 180))
+        self.secondary_ts = time.monotonic()
 
     def stop(self):
         print("Navigator menerima stop...")
@@ -1681,6 +1989,7 @@ class VisionOffboardNavigator:
         self._release_camera(getattr(self, 'cap2', None))
         self.cap2 = None
         self.secondary_frame = None
+        self.secondary_frame_full = None
 
         if getattr(self, 'forwarder', None):
             try: self.forwarder.stop()

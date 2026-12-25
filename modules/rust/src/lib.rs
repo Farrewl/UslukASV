@@ -338,6 +338,14 @@ fn finite_or(v: f64, fallback: f64) -> f64 {
     if v.is_finite() { v } else { fallback }
 }
 
+fn safe_clamp(v: f64, lo: f64, hi: f64, fallback: f64) -> f64 {
+    if !v.is_finite() || !lo.is_finite() || !hi.is_finite() || lo > hi {
+        fallback
+    } else {
+        v.clamp(lo, hi)
+    }
+}
+
 fn age_or_inf(now: f64, last: f64) -> f64 {
     if !now.is_finite() || !last.is_finite() || last <= 0.0 {
         f64::INFINITY
@@ -784,8 +792,17 @@ pub struct cf_mission_cfg_t {
     pub search_yaw_rate_rad_s: f64,
     pub gate_green_left: i32,      
     pub vision_p_gain: f64,        
-    pub gate_min_area_ratio: f64,  
-    pub gate_max_sep_h_ratio: f64, 
+    pub gate_min_area_ratio: f64,
+    pub gate_max_sep_h_ratio: f64,
+    // Recover reverse + batas minimum gate sebelum masuk misi box.
+    pub recover_buoy_enabled: i32,
+    pub recover_box_enabled: i32,
+    pub recover_thrust: f64,
+    pub recover_duration_s: f64,
+    pub recover_debounce_frames: i32,
+    pub recover_cooldown_s: f64,
+    pub recover_max_count: i32,
+    pub mission_gate_min_passed: i32,
 }
 
 #[repr(C)]
@@ -803,6 +820,15 @@ pub struct cf_mission_t {
     pub task_timer: f64,
     pub state_started: f64,
     pub yaw_pid: cf_pid_t,
+    pub recover_count: i32,
+    pub recover_frames: i32,
+    pub recover_start_t: f64,
+    pub recover_cooldown_until: f64,
+    pub recover_return_state: i32,
+    pub last_near_dist: f64,
+    pub last_box_dist: f64,
+    pub last_red_dist: f64,
+    pub mission_start_request: i32,
 }
 
 pub const MVISION: i32 = 0;
@@ -816,6 +842,7 @@ pub const MRED_SEARCH: i32 = 7;
 pub const MRED_ALIGN: i32 = 8;
 pub const MRED_DOCKED: i32 = 9;
 pub const MCOMPLETE: i32 = 10;
+pub const MRECOVER_REVERSE: i32 = 11;
 pub const MSTATUS_NAV: i32 = 0;
 pub const MSTATUS_GATE_SEARCH: i32 = 1;
 pub const MSTATUS_GATE_TRACK: i32 = 2;
@@ -836,6 +863,10 @@ pub unsafe extern "C" fn mission_init(m: *mut cf_mission_t) {
         task_timer: 0.0, state_started: 0.0,
         yaw_pid: cf_pid_t { kp: 1.0, ki: 0.0, kd: 0.05, deadband: 0.0,
             output_limit: 0.8, integral_limit: 0.5, integral: 0.0, last_error: 0.0 },
+        recover_count: 0, recover_frames: 0, recover_start_t: 0.0,
+        recover_cooldown_until: 0.0, recover_return_state: MVISION,
+        last_near_dist: 0.0, last_box_dist: 0.0, last_red_dist: 0.0,
+        mission_start_request: 0,
     });
 }
 
@@ -1018,6 +1049,13 @@ pub unsafe extern "C" fn mission_set_state(m: *mut cf_mission_t, state: i32, now
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mission_request_box(m: *mut cf_mission_t, request: i32) {
+    if let Some(m) = m.as_mut() {
+        m.mission_start_request = if request == 2 { 2 } else if request != 0 { 1 } else { 0 };
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mission_step(
     m: *mut cf_mission_t,
     cfg: *const cf_mission_cfg_t,
@@ -1047,9 +1085,32 @@ pub unsafe extern "C" fn mission_step(
     let mut status = MSTATUS_NAV;
     m.photo = MPHOTO_NONE;
 
-    if m.state == MVISION {
+    let deb = safe_clamp(cfg.recover_debounce_frames as f64, 1.0, 10.0, 3.0).round() as i32;
+    let max_recover = if cfg.recover_max_count > 0 { cfg.recover_max_count } else { 0 };
+    let recover_dur = safe_clamp(cfg.recover_duration_s, 0.6, 0.8, 0.7);
+    let recover_rev = safe_clamp(cfg.recover_thrust, -0.35, -0.25, -0.30);
+    let recover_cool = safe_clamp(cfg.recover_cooldown_s, 0.0, 30.0, 2.0);
+    let min_gates = if cfg.mission_gate_min_passed > 0 { cfg.mission_gate_min_passed } else { 8 };
+
+    if m.state == MRECOVER_REVERSE {
+        if now - m.recover_start_t < recover_dur {
+            thrust = recover_rev;
+            yaw = current_yaw;
+            status = MSTATUS_NAV;
+        } else {
+            m.recover_cooldown_until = now + recover_cool;
+            let ret = m.recover_return_state;
+            m.state = if ret == MBOX_SEARCH || ret == MBLUE_SEARCH || ret == MRED_SEARCH
+                || ret == MVISION { ret } else { MBOX_SEARCH };
+            m.state_started = now;
+            m.recover_frames = 0;
+            thrust = 0.0;
+        }
+    } else if m.state == MVISION {
         let dir = if cfg.gate_green_left != 0 { 1.0 } else { -1.0 };
         if gate_ok {
+            m.recover_frames = 0;
+            if gate_dist < 2.5 { m.last_near_dist = gate_dist; } else { m.last_near_dist = 0.0; }
             if gate_single != 0 {
                 yaw = nav_normalize_angle(current_yaw + dir * cfg.search_yaw_rate_rad_s * dt);
                 thrust = cfg.search_thrust;
@@ -1064,16 +1125,40 @@ pub unsafe extern "C" fn mission_step(
                 yaw = nav_normalize_angle(current_yaw + corr);
                 thrust = cfg.thrust_value;
                 status = MSTATUS_GATE_TRACK;
-                if gate_dist < 2.0 && cfg.mission_enabled != 0 && m.gate_passed != 0 {
-                    m.gate_passed = 0;
-                    m.state = MBOX_SEARCH;
-                    m.state_started = now;
-                }
             }
         } else {
-            yaw = nav_normalize_angle(current_yaw + dir * cfg.search_yaw_rate_rad_s * dt);
-            thrust = cfg.search_thrust;
-            status = MSTATUS_GATE_SEARCH;
+            let near_gate = m.last_near_dist > 0.0 && m.last_near_dist < 2.5;
+            m.recover_frames = if near_gate { m.recover_frames.saturating_add(1) } else { 0 };
+            let can_recover = cfg.recover_buoy_enabled != 0 && near_gate
+                && m.recover_frames >= deb && m.recover_count < max_recover
+                && now >= m.recover_cooldown_until;
+            if can_recover {
+                m.recover_count += 1;
+                m.recover_start_t = now;
+                m.recover_return_state = MVISION;
+                m.state = MRECOVER_REVERSE;
+                m.last_near_dist = 0.0;
+                m.recover_frames = 0;
+                thrust = recover_rev;
+                yaw = current_yaw;
+            } else {
+                yaw = nav_normalize_angle(current_yaw + dir * cfg.search_yaw_rate_rad_s * dt);
+                thrust = cfg.search_thrust;
+                status = MSTATUS_GATE_SEARCH;
+            }
+        }
+        // Transisi ke misi hanya lewat permintaan Python setelah gerbang terakhir;
+        // count 8/9 boleh, count kecil (mis. Gate 1) tidak boleh lompat dini.
+        // Fallback Opsi 1: request 2 = sudah tiba di area gate10 secara lokal
+        // (waypoint/GPS); tidak menambah gates_passed palsu.
+        if m.state == MVISION && cfg.mission_enabled != 0
+            && ((m.mission_start_request == 1 && m.gates_passed >= min_gates)
+                || m.mission_start_request == 2) {
+            m.mission_start_request = 0;
+            m.gate_passed = 0;
+            m.state = MBOX_SEARCH;
+            m.state_started = now;
+            status = MSTATUS_NAV;
         }
     } else if m.state == MBOX_SEARCH {
         if box_ok { m.state = MBOX_ALIGN; m.state_started = now; }
@@ -1083,6 +1168,8 @@ pub unsafe extern "C" fn mission_step(
         }
     } else if m.state == MBOX_ALIGN {
         if box_ok {
+            m.recover_frames = 0;
+            m.last_box_dist = box_dist;
             let err = gv_yaw_correction(0.0, -box_offset_px, box_dist, cfg.focal_px);
             yaw = nav_normalize_angle(current_yaw + mission_pid(m, err, dt));
             thrust = cfg.align_thrust;
@@ -1092,7 +1179,30 @@ pub unsafe extern "C" fn mission_step(
                 m.task_timer = now;
                 m.state_started = now;
             }
-        } else { m.state = MBOX_SEARCH; m.state_started = now; }
+        } else {
+            let near_box = m.last_box_dist > 0.0
+                && m.last_box_dist < cfg.box_approach_distance_m + 0.8;
+            m.recover_frames = if near_box { m.recover_frames.saturating_add(1) } else { 0 };
+            let can_recover = cfg.recover_box_enabled != 0 && near_box
+                && m.recover_frames >= deb && m.recover_count < max_recover
+                && now >= m.recover_cooldown_until;
+            if can_recover {
+                m.recover_count += 1;
+                m.recover_start_t = now;
+                m.recover_return_state = MBOX_SEARCH;
+                m.state = MRECOVER_REVERSE;
+                m.recover_frames = 0;
+                thrust = recover_rev;
+                yaw = current_yaw;
+            } else if cfg.recover_box_enabled != 0 && near_box
+                && m.recover_frames < deb && m.recover_count < max_recover
+                && now >= m.recover_cooldown_until {
+                thrust = 0.0;
+                status = MSTATUS_NAV;
+            } else {
+                m.state = MBOX_SEARCH; m.state_started = now;
+            }
+        }
     } else if m.state == MRETREAT {
         thrust = cfg.retreat_thrust;
         if now - m.task_timer > cfg.retreat_duration_s {
@@ -1106,6 +1216,8 @@ pub unsafe extern "C" fn mission_step(
         }
     } else if m.state == MBLUE_ALIGN {
         if box_ok {
+            m.recover_frames = 0;
+            m.last_box_dist = box_dist;
             let target_offset = box_offset_px
                 + (cfg.blue_lateral_offset_m * cfg.focal_px / box_dist.max(0.1));
             let err = gv_yaw_correction(0.0, -target_offset, box_dist, cfg.focal_px);
@@ -1115,7 +1227,30 @@ pub unsafe extern "C" fn mission_step(
                 m.photo = MPHOTO_BLUE;
                 m.state = MRED_SEARCH; m.state_started = now;
             }
-        } else { m.state = MBLUE_SEARCH; m.state_started = now; }
+        } else {
+            let near_box = m.last_box_dist > 0.0
+                && m.last_box_dist < cfg.blue_approach_distance_m + 0.8;
+            m.recover_frames = if near_box { m.recover_frames.saturating_add(1) } else { 0 };
+            let can_recover = cfg.recover_box_enabled != 0 && near_box
+                && m.recover_frames >= deb && m.recover_count < max_recover
+                && now >= m.recover_cooldown_until;
+            if can_recover {
+                m.recover_count += 1;
+                m.recover_start_t = now;
+                m.recover_return_state = MBLUE_SEARCH;
+                m.state = MRECOVER_REVERSE;
+                m.recover_frames = 0;
+                thrust = recover_rev;
+                yaw = current_yaw;
+            } else if cfg.recover_box_enabled != 0 && near_box
+                && m.recover_frames < deb && m.recover_count < max_recover
+                && now >= m.recover_cooldown_until {
+                thrust = 0.0;
+                status = MSTATUS_NAV;
+            } else {
+                m.state = MBLUE_SEARCH; m.state_started = now;
+            }
+        }
     } else if m.state == MRED_SEARCH {
         if red_ok { m.state = MRED_ALIGN; m.state_started = now; }
         else {
@@ -1124,6 +1259,7 @@ pub unsafe extern "C" fn mission_step(
         }
     } else if m.state == MRED_ALIGN {
         if red_ok {
+            m.last_red_dist = red_dist;
             let err = gv_yaw_correction(0.0, -box_offset_px, red_dist, cfg.focal_px);
             yaw = nav_normalize_angle(current_yaw + mission_pid(m, err, dt));
             thrust = cfg.dock_align_thrust.min(0.25);
@@ -1148,6 +1284,183 @@ pub unsafe extern "C" fn mission_step(
     if !out_status.is_null() { *out_status = status; }
     m.status = status;
     m.state
+}
+
+// ============================================================ ALOS/ILOS 2a
+// Frame lokal: s = sumbu utara/leg-1, d = sumbu timur. track_sign = +1 Track B,
+// -1 Track A; target d dikalikan sign agar lintasan A otomatis mirror.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct cf_alos_cfg_t {
+    pub enabled: i32,
+    pub mode: i32,
+    pub track_sign: i32,
+    pub delta_min: f64,
+    pub delta_max: f64,
+    pub mu_error: f64,
+    pub gamma_beta: f64,
+    pub ki_integral: f64,
+    pub beta_limit_rad: f64,
+    pub corridor_m: f64,
+    pub wp_accept_r_m: f64,
+    pub corner_lost_s: f64,
+    pub heading_cone_deg: f64,
+    pub pivot_thrust: f64,
+    pub cruise_thrust: f64,
+    pub slow_angle_deg: f64,
+    pub gps_stale_s: f64,
+    pub fallback_timeout_s: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct cf_alos_t {
+    pub active: i32,
+    pub mode: i32,
+    pub fallback: i32,
+    pub s: f64,
+    pub d: f64,
+    pub target_s: f64,
+    pub target_d: f64,
+    pub beta: f64,
+    pub integral: f64,
+    pub last_t: f64,
+    pub fallback_since: f64,
+    pub target_lost_since: f64,
+    pub yaw_cmd: f64,
+    pub thrust_cmd: f64,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn alos_init(a: *mut cf_alos_t, s0: f64, d0: f64, now: f64) {
+    let a = match a.as_mut() { Some(v) => v, None => return };
+    core::ptr::write(a, cf_alos_t {
+        active: 1, mode: 0, fallback: 0,
+        s: finite_or(s0, 0.0), d: finite_or(d0, 0.0),
+        target_s: 0.0, target_d: 0.0, beta: 0.0, integral: 0.0,
+        last_t: finite_or(now, 0.0), fallback_since: 0.0,
+        target_lost_since: 0.0, yaw_cmd: 0.0, thrust_cmd: 0.0,
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn alos_reset(a: *mut cf_alos_t, s0: f64, d0: f64, now: f64) {
+    let a = match a.as_mut() { Some(v) => v, None => return };
+    a.active = 1;
+    a.mode = 0;
+    a.fallback = 0;
+    a.s = finite_or(s0, 0.0);
+    a.d = finite_or(d0, 0.0);
+    a.target_s = 0.0;
+    a.target_d = 0.0;
+    a.beta = 0.0;
+    a.integral = 0.0;
+    a.last_t = finite_or(now, 0.0);
+    a.fallback_since = 0.0;
+    a.target_lost_since = 0.0;
+    a.yaw_cmd = 0.0;
+    a.thrust_cmd = 0.0;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn alos_step(
+    a: *mut cf_alos_t,
+    cfg: *const cf_alos_cfg_t,
+    s: f64, d: f64, current_yaw: f64,
+    target_s: f64, target_d: f64, psi_leg: f64,
+    dt: f64, pos_valid: i32, gps_age_s: f64, target_lost_s: f64, now: f64,
+    out_thrust: *mut f64, out_yaw: *mut f64, out_mode: *mut i32,
+) -> i32 {
+    if out_thrust.is_null() || out_yaw.is_null() || out_mode.is_null() { return 0; }
+    *out_thrust = 0.0;
+    *out_yaw = 0.0;
+    *out_mode = 0;
+    let a = match a.as_mut() { Some(v) => v, None => return 0 };
+    let cfg = match cfg.as_ref() { Some(v) => v, None => return 0 };
+    if cfg.enabled == 0 || cfg.mode != 1 { a.active = 0; return 0; }
+    if !s.is_finite() || !d.is_finite() || !current_yaw.is_finite()
+        || !target_s.is_finite() || !target_d.is_finite() || !psi_leg.is_finite()
+        || !dt.is_finite() {
+        return 0;
+    }
+    let dt = safe_clamp(dt, 0.001, 0.2, 0.001);
+    let now = finite_or(now, 0.0);
+    let gps_age = if gps_age_s.is_finite() && gps_age_s >= 0.0 { gps_age_s } else { 0.0 };
+    let lost = if target_lost_s.is_finite() && target_lost_s >= 0.0 { target_lost_s } else { 0.0 };
+    let sign = if cfg.track_sign < 0 { -1.0 } else { 1.0 };
+    let td = target_d * sign;
+    a.active = 1;
+    a.s = s;
+    a.d = d;
+    a.target_s = target_s;
+    a.target_d = td;
+    a.last_t = now;
+    a.target_lost_since = if lost > 0.0 && a.target_lost_since <= 0.0 { now } else if lost <= 0.0 { 0.0 } else { a.target_lost_since };
+
+    let stale = pos_valid == 0 || gps_age > safe_clamp(cfg.gps_stale_s, 0.0, 60.0, 1.0);
+    if stale {
+        a.fallback = 1;
+        if a.fallback_since <= 0.0 { a.fallback_since = now; }
+        let yaw_cmd = nav_normalize_angle(psi_leg);
+        let err = nav_normalize_angle(yaw_cmd - current_yaw).abs();
+        let slow = safe_clamp(cfg.slow_angle_deg, 0.0, 180.0, 60.0).to_radians();
+        let cruise = safe_clamp(cfg.cruise_thrust, 0.0, 1.0, 0.7);
+        let pivot = safe_clamp(cfg.pivot_thrust, 0.0, 1.0, 0.15);
+        let thrust = if err > slow { pivot } else { cruise * 0.6 };
+        a.yaw_cmd = yaw_cmd;
+        a.thrust_cmd = thrust;
+        *out_yaw = yaw_cmd;
+        *out_thrust = thrust;
+        *out_mode = 2;
+        let timeout = safe_clamp(cfg.fallback_timeout_s, 0.0, 60.0, 4.5);
+        if now - a.fallback_since > timeout { *out_mode = 3; return 3; }
+        return 2;
+    }
+    a.fallback = 0;
+    a.fallback_since = 0.0;
+
+    let ds = target_s - s;
+    let dd = td - d;
+    let dist = (ds * ds + dd * dd).sqrt();
+    let beta_lim = safe_clamp(cfg.beta_limit_rad, 0.0, 1.5, 0.35);
+    let corridor = safe_clamp(cfg.corridor_m, 0.1, 20.0, 3.0);
+    let delta_lo = safe_clamp(cfg.delta_min, 0.05, 20.0, 1.2);
+    let delta_hi = safe_clamp(cfg.delta_max, 0.05, 40.0, 3.0);
+    let delta = safe_clamp(dist, delta_lo, delta_hi.max(delta_lo), delta_lo);
+    let psi = nav_normalize_angle(psi_leg);
+    let e = -ds * psi.sin() + dd * psi.cos();
+    let mu = safe_clamp(cfg.mu_error, 0.0, 10.0, 0.8);
+    let gamma = safe_clamp(cfg.gamma_beta, 0.0, 1.0, 0.02);
+    let raw_beta = (mu * (1.0 + gamma * (e.abs() / corridor)) * e / delta.max(1e-6)).atan();
+    let beta_target = safe_clamp(raw_beta, -beta_lim, beta_lim, 0.0);
+    let ki = safe_clamp(cfg.ki_integral, 0.0, 1.0, 0.05);
+    let int_limit = if ki > 1e-6 { beta_lim / ki } else { 1e6 };
+    if e.abs() <= corridor {
+        a.integral = safe_clamp(a.integral + e * dt, -int_limit, int_limit, 0.0);
+    } else {
+        a.integral = safe_clamp(a.integral, -int_limit, int_limit, 0.0);
+    }
+    a.beta = safe_clamp(beta_target + ki * a.integral, -beta_lim, beta_lim, 0.0);
+    let yaw_cmd = nav_normalize_angle(psi + a.beta);
+    let err = nav_normalize_angle(yaw_cmd - current_yaw).abs();
+    let slow = safe_clamp(cfg.slow_angle_deg, 0.0, 180.0, 60.0).to_radians();
+    let cruise = safe_clamp(cfg.cruise_thrust, 0.0, 1.0, 0.7);
+    let pivot = safe_clamp(cfg.pivot_thrust, 0.0, 1.0, 0.15);
+    let accept = safe_clamp(cfg.wp_accept_r_m, 0.05, 10.0, 1.2);
+    let thrust = if dist <= accept { 0.0 } else if err > slow { pivot } else { cruise };
+    a.yaw_cmd = yaw_cmd;
+    a.thrust_cmd = thrust;
+    *out_yaw = yaw_cmd;
+    *out_thrust = thrust;
+    *out_mode = 1;
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn alos_heading_cone_ok(current_yaw: f64, target_yaw: f64, cone_deg: f64) -> i32 {
+    if !current_yaw.is_finite() || !target_yaw.is_finite() || !cone_deg.is_finite() { return 0; }
+    let cone = safe_clamp(cone_deg, 0.0, 180.0, 45.0).to_radians();
+    if nav_normalize_angle(target_yaw - current_yaw).abs() <= cone { 1 } else { 0 }
 }
 
 #[repr(C)]
@@ -1222,7 +1535,7 @@ pub unsafe extern "C" fn geofence_eval(g: *mut cf_geofence_t, x: f64, y: f64) ->
 // ============================================================ ABI metadata
 // Naikkan versi bila layout struct C-ABI berubah.
 #[no_mangle]
-pub extern "C" fn nav_abi_version() -> u32 { 2 }
+pub extern "C" fn nav_abi_version() -> u32 { 3 }
 
 #[no_mangle]
 pub extern "C" fn safety_struct_size() -> usize { core::mem::size_of::<cf_safety_t>() }
@@ -1236,6 +1549,10 @@ pub extern "C" fn tracker_struct_size() -> usize { core::mem::size_of::<cf_track
 pub extern "C" fn mission_cfg_size() -> usize { core::mem::size_of::<cf_mission_cfg_t>() }
 #[no_mangle]
 pub extern "C" fn mission_struct_size() -> usize { core::mem::size_of::<cf_mission_t>() }
+#[no_mangle]
+pub extern "C" fn alos_cfg_size() -> usize { core::mem::size_of::<cf_alos_cfg_t>() }
+#[no_mangle]
+pub extern "C" fn alos_struct_size() -> usize { core::mem::size_of::<cf_alos_t>() }
 
 #[cfg(test)]
 mod core_tests {
@@ -1514,6 +1831,207 @@ mod core_tests {
             assert_eq!(tracker_update(&mut t, det.as_ptr(), 1, 2, 2, out.as_mut_ptr(), 1), 0);
             assert_eq!(tracker_update(&mut t, det.as_ptr(), 1, 2, 2, out.as_mut_ptr(), 1), 1);
             assert_eq!(tracker_update(&mut t, core::ptr::null(), 0, 2, 2, out.as_mut_ptr(), 1), 1);
+        }
+    }
+
+    fn alos_cfg_fixture(sign: i32) -> cf_alos_cfg_t {
+        cf_alos_cfg_t {
+            enabled: 1, mode: 1, track_sign: sign,
+            delta_min: 1.2, delta_max: 3.0, mu_error: 0.8, gamma_beta: 0.02,
+            ki_integral: 0.05, beta_limit_rad: 0.35, corridor_m: 3.0,
+            wp_accept_r_m: 1.2, corner_lost_s: 0.35, heading_cone_deg: 45.0,
+            pivot_thrust: 0.15, cruise_thrust: 0.70, slow_angle_deg: 60.0,
+            gps_stale_s: 1.0, fallback_timeout_s: 4.5,
+        }
+    }
+
+    #[test]
+    fn alos_converges_with_lateral_drift() {
+        unsafe {
+            let cfg = alos_cfg_fixture(1);
+            let mut a = core::mem::zeroed::<cf_alos_t>();
+            alos_init(&mut a, 0.0, 2.0, 0.0);
+            let mut s = 0.0f64; let mut d = 2.0f64; let mut yaw = 0.0f64;
+            let mut t = 0.0f64; let mut last_yaw = 0.0f64;
+            for _ in 0..120 {
+                let mut thr = 0.0; let mut yc = 0.0; let mut mode = 0;
+                let r = alos_step(&mut a, &cfg, s, d, yaw, 10.0, 0.0, 0.0,
+                                  0.1, 1, 0.05, 0.0, t,
+                                  &mut thr, &mut yc, &mut mode);
+                assert_eq!(r, 1);
+                last_yaw = yc;
+                yaw = yc; // kemudi ideal mengikuti target heading
+                s += yaw.cos() * 0.7 * 0.1;
+                d += yaw.sin() * 0.7 * 0.1;
+                t += 0.1;
+            }
+            assert!(d.abs() < 0.8, "drift samping harus teredam, d={d}");
+            assert!(last_yaw.is_finite() && last_yaw < 0.0);
+        }
+    }
+
+    #[test]
+    fn alos_antiwindup_outside_corridor() {
+        unsafe {
+            let cfg = alos_cfg_fixture(1);
+            let mut a = core::mem::zeroed::<cf_alos_t>();
+            alos_init(&mut a, 0.0, 0.0, 0.0);
+            let mut thr = 0.0; let mut yc = 0.0; let mut mode = 0;
+            // e = -8 m, di luar koridor 3 m -> integral tidak boleh tumbuh
+            let _ = alos_step(&mut a, &cfg, 0.0, 0.0, 0.0, 10.0, 8.0, 0.0,
+                              0.1, 1, 0.0, 0.0, 0.0,
+                              &mut thr, &mut yc, &mut mode);
+            assert_eq!(a.integral, 0.0);
+            assert!(a.beta.abs() <= cfg.beta_limit_rad + 1e-9);
+        }
+    }
+
+    #[test]
+    fn alos_mirror_track_sign_and_cone() {
+        unsafe {
+            let cfg_b = alos_cfg_fixture(1);
+            let cfg_a = alos_cfg_fixture(-1);
+            let mut ab = core::mem::zeroed::<cf_alos_t>();
+            let mut aa = core::mem::zeroed::<cf_alos_t>();
+            alos_init(&mut ab, 0.0, 0.0, 0.0);
+            alos_init(&mut aa, 0.0, 0.0, 0.0);
+            let mut tb = 0.0; let mut yb = 0.0; let mut mb = 0;
+            let mut ta = 0.0; let mut ya = 0.0; let mut ma = 0;
+            let _ = alos_step(&mut ab, &cfg_b, 0.0, 0.0, 0.0, 10.0, 3.5, 0.0,
+                              0.1, 1, 0.0, 0.0, 0.1, &mut tb, &mut yb, &mut mb);
+            let _ = alos_step(&mut aa, &cfg_a, 0.0, 0.0, 0.0, 10.0, 3.5, 0.0,
+                              0.1, 1, 0.0, 0.0, 0.1, &mut ta, &mut ya, &mut ma);
+            assert!((yb + ya).abs() < 1e-6, "Track A harus mirror Track B: yb={yb} ya={ya}");
+            assert_eq!(alos_heading_cone_ok(0.0, 0.5, 45.0), 1);
+            assert_eq!(alos_heading_cone_ok(0.0, 1.2, 45.0), 0);
+            assert_eq!(alos_heading_cone_ok(f64::NAN, 0.0, 45.0), 0);
+        }
+    }
+
+    #[test]
+    fn alos_fallback_gps_stale_and_timeout() {
+        unsafe {
+            let cfg = alos_cfg_fixture(1);
+            let mut a = core::mem::zeroed::<cf_alos_t>();
+            alos_init(&mut a, 0.0, 0.0, 0.0);
+            let mut thr = 0.0; let mut yc = 0.0; let mut mode = 0;
+            let r = alos_step(&mut a, &cfg, 0.0, 0.0, 0.0, 10.0, 0.0, 0.2,
+                              0.1, 1, 1.5, 0.0, 1.0, &mut thr, &mut yc, &mut mode);
+            assert_eq!(r, 2); assert_eq!(mode, 2); assert!((yc - 0.2).abs() < 1e-9);
+            let r2 = alos_step(&mut a, &cfg, 0.0, 0.0, 0.0, 10.0, 0.0, 0.2,
+                               0.1, 0, 2.0, 0.0, 6.0, &mut thr, &mut yc, &mut mode);
+            assert_eq!(r2, 3);
+        }
+    }
+
+    #[test]
+    fn mission_recover_box_toggle_debounce_and_complete() {
+        unsafe {
+            let mut cfg = mission_cfg_fixture(1);
+            cfg.mission_enabled = 1;
+            cfg.recover_box_enabled = 1;
+            cfg.recover_debounce_frames = 2;
+            cfg.recover_max_count = 1;
+            cfg.recover_duration_s = 0.7;
+            cfg.recover_thrust = -0.3;
+            cfg.recover_cooldown_s = 2.0;
+            cfg.box_approach_distance_m = 2.0;
+            cfg.blue_approach_distance_m = 1.5;
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            mission_set_state(&mut m, MBOX_ALIGN, 0.0);
+            let mut thr = 0.0; let mut yaw = 0.0; let mut st = 0;
+            // kotak sempat dekat
+            let _ = mission_step(&mut m, &cfg, 0.0, 0.0, 0, 2.5, 10.0, 0.0,
+                                 0.0, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            // lost frame 1 -> debounce, state tetap
+            let _ = mission_step(&mut m, &cfg, 0.0, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.2, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m.state, MBOX_ALIGN);
+            // lost frame 2 -> reverse
+            let _ = mission_step(&mut m, &cfg, 0.0, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.3, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m.state, MRECOVER_REVERSE);
+            assert!(thr <= -0.25 && thr >= -0.35);
+            // selesai durasi -> kembali search
+            let _ = mission_step(&mut m, &cfg, 0.0, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 1.1, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m.state, MBOX_SEARCH);
+            assert_eq!(m.recover_count, 1);
+        }
+    }
+
+    #[test]
+    fn mission_recover_box_disabled_no_reverse() {
+        unsafe {
+            let mut cfg = mission_cfg_fixture(1);
+            cfg.mission_enabled = 1;
+            cfg.recover_box_enabled = 0;
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            mission_set_state(&mut m, MBOX_ALIGN, 0.0);
+            let mut thr = 0.0; let mut yaw = 0.0; let mut st = 0;
+            let _ = mission_step(&mut m, &cfg, 0.0, 0.0, 0, 2.5, 10.0, 0.0,
+                                 0.0, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            let _ = mission_step(&mut m, &cfg, 0.0, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.2, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m.state, MBOX_SEARCH);
+            assert_eq!(m.recover_count, 0);
+        }
+    }
+
+    #[test]
+    fn mission_recover_buoy_toggle() {
+        unsafe {
+            let mut cfg = mission_cfg_fixture(1);
+            cfg.recover_buoy_enabled = 1;
+            cfg.recover_debounce_frames = 1;
+            cfg.recover_max_count = 1;
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            let mut thr = 0.0; let mut yaw = 0.0; let mut st = 0;
+            let _ = mission_step(&mut m, &cfg, 1.5, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.0, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            let _ = mission_step(&mut m, &cfg, f64::INFINITY, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.1, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m.state, MRECOVER_REVERSE);
+            // toggle false -> tidak reverse
+            cfg.recover_buoy_enabled = 0;
+            let mut m2 = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m2);
+            let _ = mission_step(&mut m2, &cfg, 1.5, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.0, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            let _ = mission_step(&mut m2, &cfg, f64::INFINITY, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.1, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m2.state, MVISION);
+        }
+    }
+
+    #[test]
+    fn mission_gate_transition_not_early_and_accepts_count_8_9() {
+        unsafe {
+            let mut cfg = mission_cfg_fixture(1);
+            cfg.mission_enabled = 1;
+            cfg.mission_gate_min_passed = 8;
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            let mut thr = 0.0; let mut yaw = 0.0; let mut st = 0;
+            // Gate 1: request tidak boleh lompat
+            m.gates_passed = 1;
+            mission_request_box(&mut m, 1);
+            let _ = mission_step(&mut m, &cfg, 3.0, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                 0.0, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+            assert_eq!(m.state, MVISION);
+            // count 8/9 + request -> masuk box
+            for count in [8, 9] {
+                let mut mm = core::mem::zeroed::<cf_mission_t>();
+                mission_init(&mut mm);
+                mm.gates_passed = count;
+                mission_request_box(&mut mm, 1);
+                let _ = mission_step(&mut mm, &cfg, 3.0, 0.0, 0, f64::INFINITY, 0.0, 0.0,
+                                     0.0, 0.1, 0.0, &mut thr, &mut yaw, &mut st);
+                assert_eq!(mm.state, MBOX_SEARCH, "count {count} harus mulai misi");
+            }
         }
     }
 }

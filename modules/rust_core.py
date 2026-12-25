@@ -318,6 +318,10 @@ class _MissionCfgC(ctypes.Structure):
         ("dock_hold_duration_s", _D), ("search_yaw_rate_rad_s", _D),
         ("gate_green_left", _I), ("vision_p_gain", _D),
         ("gate_min_area_ratio", _D), ("gate_max_sep_h_ratio", _D),
+        ("recover_buoy_enabled", _I), ("recover_box_enabled", _I),
+        ("recover_thrust", _D), ("recover_duration_s", _D),
+        ("recover_debounce_frames", _I), ("recover_cooldown_s", _D),
+        ("recover_max_count", _I), ("mission_gate_min_passed", _I),
     ]
 
 class _MissionC(ctypes.Structure):
@@ -328,6 +332,30 @@ class _MissionC(ctypes.Structure):
         ("single_cx", _D), ("single_cy", _D), ("single_area", _D),
         ("single_count", _I), ("task_timer", _D), ("state_started", _D),
         ("yaw_pid", _PidC),
+        ("recover_count", _I), ("recover_frames", _I),
+        ("recover_start_t", _D), ("recover_cooldown_until", _D),
+        ("recover_return_state", _I),
+        ("last_near_dist", _D), ("last_box_dist", _D), ("last_red_dist", _D),
+        ("mission_start_request", _I),
+    ]
+
+class _AlosCfgC(ctypes.Structure):
+    _fields_ = [
+        ("enabled", _I), ("mode", _I), ("track_sign", _I),
+        ("delta_min", _D), ("delta_max", _D), ("mu_error", _D),
+        ("gamma_beta", _D), ("ki_integral", _D), ("beta_limit_rad", _D),
+        ("corridor_m", _D), ("wp_accept_r_m", _D), ("corner_lost_s", _D),
+        ("heading_cone_deg", _D), ("pivot_thrust", _D), ("cruise_thrust", _D),
+        ("slow_angle_deg", _D), ("gps_stale_s", _D), ("fallback_timeout_s", _D),
+    ]
+
+class _AlosC(ctypes.Structure):
+    _fields_ = [
+        ("active", _I), ("mode", _I), ("fallback", _I),
+        ("s", _D), ("d", _D), ("target_s", _D), ("target_d", _D),
+        ("beta", _D), ("integral", _D), ("last_t", _D),
+        ("fallback_since", _D), ("target_lost_since", _D),
+        ("yaw_cmd", _D), ("thrust_cmd", _D),
     ]
 
 class SafetyCore:
@@ -480,6 +508,14 @@ class MissionCore:
         c.vision_p_gain = float(getattr(config, 'VISION_P_GAIN', 1.2))
         c.gate_min_area_ratio = float(getattr(config, 'GATE_MIN_AREA_RATIO', 0.35))
         c.gate_max_sep_h_ratio = float(getattr(config, 'GATE_MAX_SEP_H_RATIO', 10.0))
+        c.recover_buoy_enabled = 1 if getattr(config, 'RECOVER_BUOY_ENABLED', False) else 0
+        c.recover_box_enabled = 1 if getattr(config, 'RECOVER_BOX_ENABLED', True) else 0
+        c.recover_thrust = float(getattr(config, 'RECOVER_THRUST', -0.30))
+        c.recover_duration_s = float(getattr(config, 'RECOVER_DURATION_S', 0.7))
+        c.recover_debounce_frames = int(getattr(config, 'RECOVER_DEBOUNCE_FRAMES', 3))
+        c.recover_cooldown_s = float(getattr(config, 'RECOVER_COOLDOWN_S', 2.0))
+        c.recover_max_count = int(getattr(config, 'RECOVER_MAX_COUNT', 2))
+        c.mission_gate_min_passed = int(getattr(config, 'MISSION_GATE_MIN_PASSED', 8))
         return self
 
     @property
@@ -531,6 +567,14 @@ class MissionCore:
         self._c.last_gate_pass_t = float(last_t)
         self._c.gates_passed = int(gates_passed)
 
+    def request_box(self, request=True):
+        fn = _sig("mission_request_box", [ctypes.POINTER(_MissionC), _I], None)
+        val = int(request) if isinstance(request, int) and not isinstance(request, bool) else (1 if request else 0)
+        fn(ctypes.pointer(self._c), val)
+
+    @property
+    def recover_count(self): return int(self._c.recover_count)
+
     @property
     def gate_passed(self): return bool(self._c.gate_passed)
     @property
@@ -541,6 +585,78 @@ class MissionCore:
     def single_count(self): return int(self._c.single_count)
     @property
     def photo(self): return int(self._c.photo)
+
+class ALOSCore:
+    """ALOS/ILOS ringan 2a; binding tipis ke cf_alos_* Rust."""
+    def __init__(self, config=None, track_sign=1):
+        self._c = _AlosC()
+        self._cfg = _AlosCfgC()
+        self._init = _sig("alos_init", [ctypes.POINTER(_AlosC), _D, _D, _D], None)
+        self._reset = _sig("alos_reset", [ctypes.POINTER(_AlosC), _D, _D, _D], None)
+        self._step = _sig("alos_step", [ctypes.POINTER(_AlosC), ctypes.POINTER(_AlosCfgC),
+            _D, _D, _D, _D, _D, _D, _D, _I, _D, _D, _D,
+            ctypes.POINTER(_D), ctypes.POINTER(_D), ctypes.POINTER(_I)], _I)
+        self._cone = _sig("alos_heading_cone_ok", [_D, _D, _D], _I)
+        self.configure(config, track_sign)
+        self.reset(0.0, 0.0, 0.0)
+
+    def configure(self, config, track_sign=None, cfg_dict=None):
+        d = dict(getattr(config, 'CORNER_2A', {}) or {}) if config is not None else {}
+        if cfg_dict:
+            d.update(cfg_dict)
+        sign = track_sign
+        if sign is None:
+            sign = int(d.get('track_sign', 1))
+        c = self._cfg
+        c.enabled = 1 if bool(d.get('enabled', True)) else 0
+        mode = str(d.get('mode', 'alos')).strip().lower()
+        c.mode = 1 if mode in ('alos', 'ilos', '1', 'true') else 0
+        c.track_sign = 1 if int(sign) >= 0 else -1
+        c.delta_min = float(d.get('delta_min', 1.2))
+        c.delta_max = float(d.get('delta_max', 3.0))
+        c.mu_error = float(d.get('mu_error', 0.8))
+        c.gamma_beta = float(d.get('gamma_beta', 0.02))
+        c.ki_integral = float(d.get('ki_integral', 0.05))
+        c.beta_limit_rad = float(d.get('beta_limit_rad', 0.35))
+        c.corridor_m = float(d.get('corridor_m', 3.0))
+        c.wp_accept_r_m = float(d.get('wp_accept_r_m', 1.2))
+        c.corner_lost_s = float(d.get('corner_lost_s', 0.35))
+        c.heading_cone_deg = float(d.get('heading_cone_deg', 45.0))
+        c.pivot_thrust = float(d.get('pivot_thrust', 0.15))
+        c.cruise_thrust = float(d.get('cruise_thrust', 0.70))
+        c.slow_angle_deg = float(d.get('slow_angle_deg', 60.0))
+        c.gps_stale_s = float(d.get('gps_stale_s', 1.0))
+        c.fallback_timeout_s = float(d.get('fallback_timeout_s', 4.5))
+        return self
+
+    def reset(self, s0=0.0, d0=0.0, now=0.0):
+        self._reset(ctypes.pointer(self._c), float(s0), float(d0), float(now))
+
+    def step(self, s, d, current_yaw, target_s, target_d, psi_leg, dt,
+             pos_valid, gps_age_s, target_lost_s, now):
+        thr = ctypes.c_double(0.0); yaw = ctypes.c_double(0.0); mode = ctypes.c_int(0)
+        r = int(self._step(ctypes.pointer(self._c), ctypes.pointer(self._cfg),
+                           float(s), float(d), float(current_yaw),
+                           float(target_s), float(target_d), float(psi_leg),
+                           float(dt), 1 if pos_valid else 0, float(gps_age_s),
+                           float(target_lost_s), float(now),
+                           ctypes.pointer(thr), ctypes.pointer(yaw), ctypes.pointer(mode)))
+        return {"code": r, "thrust": float(thr.value), "yaw": float(yaw.value),
+                "mode": int(mode.value)}
+
+    def heading_cone_ok(self, current_yaw, target_yaw, cone_deg=None):
+        if cone_deg is None:
+            cone_deg = self._cfg.heading_cone_deg
+        return bool(self._cone(float(current_yaw), float(target_yaw), float(cone_deg)))
+
+    @property
+    def cfg(self): return self._cfg
+    @property
+    def state(self): return self._c
+    @property
+    def beta(self): return float(self._c.beta)
+    @property
+    def integral(self): return float(self._c.integral)
 
 class Tracker:
     def __init__(self, confirm_frames=2, max_missed=8):
@@ -648,11 +764,21 @@ _IMPORT_BINDINGS = [
     ("tracker_struct_size", [], ctypes.c_size_t),
     ("mission_cfg_size", [], ctypes.c_size_t),
     ("mission_struct_size", [], ctypes.c_size_t),
+    ("alos_cfg_size", [], ctypes.c_size_t),
+    ("alos_struct_size", [], ctypes.c_size_t),
+    ("alos_init", [ctypes.POINTER(_AlosC), _D, _D, _D], None),
+    ("alos_reset", [ctypes.POINTER(_AlosC), _D, _D, _D], None),
+    ("alos_step", [ctypes.POINTER(_AlosC), ctypes.POINTER(_AlosCfgC),
+                   _D, _D, _D, _D, _D, _D, _D, _I, _D, _D, _D,
+                   ctypes.POINTER(_D), ctypes.POINTER(_D), ctypes.POINTER(_I)], _I),
+    ("alos_heading_cone_ok", [_D, _D, _D], _I),
+    ("mission_request_box", [ctypes.POINTER(_MissionC), _I], None),
     ("tracker_init", [ctypes.POINTER(_TrackerC)], None),
     ("tracker_update", [ctypes.POINTER(_TrackerC), ctypes.POINTER(_D), _I, _I, _I,
                         ctypes.POINTER(_D), _I], _I),
     ("mission_init", [ctypes.POINTER(_MissionC)], None),
     ("mission_set_state", [ctypes.POINTER(_MissionC), _I, _D], None),
+    ("mission_request_box", [ctypes.POINTER(_MissionC), _I], None),
     ("mission_select_gate", [ctypes.POINTER(_MissionC), ctypes.POINTER(_MissionCfgC),
                              ctypes.POINTER(_D), _I, ctypes.POINTER(_D), _I, _D,
                              ctypes.POINTER(_I), ctypes.POINTER(_I), ctypes.POINTER(_I),
@@ -679,6 +805,8 @@ def _check_abi_layout():
         "tracker_struct_size": _TrackerC,
         "mission_cfg_size": _MissionCfgC,
         "mission_struct_size": _MissionC,
+        "alos_cfg_size": _AlosCfgC,
+        "alos_struct_size": _AlosC,
     }
     for name, cls in expected.items():
         if not hasattr(lib, name):

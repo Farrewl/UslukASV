@@ -12,6 +12,10 @@ WORLD_PATH="$ASV_ROOT/worlds/$WORLD_FILE"
 WORLD_NAME="${WORLD_FILE%.sdf}"
 PY="$HERE/.venv/bin/python"
 CAM_DEV="${CAM_DEV:-/dev/video10}"
+CAM2_DEV="${CAM2_DEV:-/dev/video11}"
+CAM2_FIFO="${CAM2_FIFO:-/tmp/asv_cam2.raw}"
+CAM2_ENABLE=0
+[ -e "$CAM2_DEV" ] && CAM2_ENABLE=1
 # Di distrobox: gz/PX4/bridge di container, main+cam+ffmpeg di host.
 if command -v podman >/dev/null 2>&1 && [ -x /usr/bin/ffmpeg ]; then
   IN_CONTAINER=0
@@ -94,6 +98,13 @@ PY
 if [ "$IN_CONTAINER" = "0" ]; then
   setsid /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >"$LOG/cam.log" 2>&1 </dev/null &
   echo $! >"$PIDDIR/cam.pid"
+  if [ "$CAM2_ENABLE" = "1" ]; then
+    setsid env DEV="$CAM2_DEV" FIFO="$CAM2_FIFO" TOPIC=/asv/cam2 FPS=10 WIDTH=640 HEIGHT=480 \
+      /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >"$LOG/cam2.log" 2>&1 </dev/null &
+    echo $! >"$PIDDIR/cam2.pid"
+  else
+    echo "[WARN] $CAM2_DEV tidak ada; CAM 2 dinonaktifkan" >&2
+  fi
 else
   systemctl --user stop asv_live_cam 2>/dev/null || true
   systemctl --user reset-failed asv_live_cam 2>/dev/null || true
@@ -103,6 +114,18 @@ else
     /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >/dev/null
   sleep 1
   systemctl --user show -p MainPID --value asv_live_cam >"$PIDDIR/cam.pid" 2>/dev/null || true
+  if [ "$CAM2_ENABLE" = "1" ]; then
+    systemctl --user stop asv_live_cam2 2>/dev/null || true
+    systemctl --user reset-failed asv_live_cam2 2>/dev/null || true
+    systemd-run --user --unit=asv_live_cam2 --collect \
+      --setenv=DEV="$CAM2_DEV" --setenv=FIFO="$CAM2_FIFO" \
+      --setenv=TOPIC=/asv/cam2 --setenv=FPS=10 --setenv=WIDTH=640 --setenv=HEIGHT=480 \
+      --property=StandardOutput=append:"$LOG/cam2.log" \
+      --property=StandardError=append:"$LOG/cam2.log" \
+      /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >/dev/null
+    sleep 1
+    systemctl --user show -p MainPID --value asv_live_cam2 >"$PIDDIR/cam2.pid" 2>/dev/null || true
+  fi
 fi
 sleep 3
 
@@ -110,7 +133,7 @@ if [ "$IN_CONTAINER" = "0" ]; then
   (
     cd "$HERE"
     setsid env ASV_ACTUATION_MODE=manual ASV_TRACK=B PYTHONUNBUFFERED=1 \
-      OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 ASV_CV_THREADS=2 \
+      ASV_CAMERA2="$CAM2_DEV" OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 ASV_CV_THREADS=2 \
       "$PY" main.py --cam "$CAM_DEV" --mavlink udpin:0.0.0.0:14540 \
       >"$LOG/usluk.log" 2>&1 </dev/null &
     echo $! >"$PIDDIR/usluk.pid"
@@ -121,6 +144,7 @@ else
   systemd-run --user --unit=asv_live_usluk --collect \
     --property=WorkingDirectory="$HERE" \
     --setenv=ASV_ACTUATION_MODE=manual --setenv=ASV_TRACK=B \
+    --setenv=ASV_CAMERA2="$CAM2_DEV" \
     --setenv=PYTHONUNBUFFERED=1 --setenv=OMP_NUM_THREADS=2 \
     --setenv=OPENBLAS_NUM_THREADS=1 --setenv=ASV_CV_THREADS=2 \
     --property=StandardOutput=append:"$LOG/usluk.log" \

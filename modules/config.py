@@ -17,6 +17,7 @@ class Config:
             except Exception as e:
                 print(f"PERINGATAN: Gagal membaca {TUNING_FILE}. Menggunakan nilai default. Error: {e}")
         
+        self.CAPTURES_DIR = os.environ.get('ASV_CAPTURES_DIR', CAPTURES_DIR)
         self.MODEL_PATH = MODELS_DIR + 'best5.onnx'
         # Kamera: index ("1") atau path udev stabil
         # ("/dev/v4l/by-id/usb-...-video-index0").
@@ -50,6 +51,9 @@ class Config:
         # Kualitas JPEG stream dashboard (45 hemat bandwidth/CPU)
         self.STREAM_JPEG_QUALITY = int(saved_params.get('STREAM_JPEG_QUALITY', 45))
         self.MISSION_ENABLED = saved_params.get('MISSION_ENABLED', False)  # False = hanya gate, FSM box/dock dimatikan sementara
+        _mission_env = (os.environ.get('ASV_MISSION_ENABLED') or '').strip().lower()
+        if _mission_env:
+            self.MISSION_ENABLED = _mission_env in ('1', 'true', 'yes', 'on')
         self.GEOFENCE_POLYGON_ENU = saved_params.get('GEOFENCE_POLYGON_ENU', [])  # list [x, y] ENU meter relative to first fix
         self.VIDEO_HZ = 15
         self.SERIAL_PORT = os.environ.get('ASV_MAVLINK', 'auto')
@@ -77,7 +81,7 @@ class Config:
 
         # Navigasi Umum
         self.ACCEPTANCE_RADIUS_M = saved_params.get('ACCEPTANCE_RADIUS_M', 2.0)
-        self.THRUST_VALUE = saved_params.get('THRUST_VALUE', 0.9)
+        self.THRUST_VALUE = saved_params.get('THRUST_VALUE', 0.8)
         self.TRANSITION_DURATION_S = saved_params.get('TRANSITION_DURATION_S', 0.5)
         self.GEOFENCE_WIDTH_METERS = saved_params.get('GEOFENCE_WIDTH_METERS', 1.0)
         self.BATT_CELLS = int(saved_params.get('BATT_CELLS', 4))
@@ -105,6 +109,23 @@ class Config:
         # Env ASV_TRACK menimpa JSON supaya ganti lintasan saat lomba tanpa edit file.
         _track_env = (os.environ.get('ASV_TRACK') or '').strip().upper()
         self.TRACK = _track_env or str(saved_params.get('TRACK', 'B')).strip().upper()
+        self.TRACK_SIGN = -1 if self.TRACK == 'A' else 1
+        _corner = {
+            'enabled': True, 'mode': 'alos', 'delta_min': 1.2, 'delta_max': 3.0,
+            'mu_error': 0.8, 'gamma_beta': 0.02, 'ki_integral': 0.05,
+            'beta_limit_rad': 0.35, 'corridor_m': 3.0, 'wp_accept_r_m': 1.2,
+            'corner_lost_s': 0.35, 'heading_cone_deg': 45.0,
+            'pivot_thrust': 0.15, 'cruise_thrust': 0.70, 'slow_angle_deg': 60.0,
+            'gps_stale_s': 1.0, 'fallback_timeout_s': 4.5,
+            'gate_guide_enabled': True,
+            'heading_cone_enabled': False,
+            'track_sign': self.TRACK_SIGN,
+        }
+        _saved_corner = saved_params.get('corner_2a', {})
+        if isinstance(_saved_corner, dict):
+            _corner.update(_saved_corner)
+        _corner['track_sign'] = self.TRACK_SIGN
+        self.CORNER_2A = _corner
         self.GATE_MIN_AREA_RATIO = float(saved_params.get('GATE_MIN_AREA_RATIO', 0.35))
         self.GATE_MAX_SEP_H_RATIO = float(saved_params.get('GATE_MAX_SEP_H_RATIO', 10.0))
         self.GATE_MAX_LOCK_DIST_M = float(saved_params.get('GATE_MAX_LOCK_DIST_M', 9.5))
@@ -131,6 +152,19 @@ class Config:
         self.RED_BOX_DOCK_DISTANCE_M = saved_params.get('RED_BOX_DOCK_DISTANCE_M', 1.0)
         self.DOCK_ALIGN_THRUST = saved_params.get('DOCK_ALIGN_THRUST', 0.4)
         self.DOCK_HOLD_DURATION_S = saved_params.get('DOCK_HOLD_DURATION_S', 5.0)
+        self.DOCK_DETECTOR = str(os.environ.get('ASV_DOCK_DETECTOR', saved_params.get('DOCK_DETECTOR', 'yolo'))).strip().lower()
+        self.DOCK_MODE = str(os.environ.get('ASV_DOCK_MODE', saved_params.get('DOCK_MODE', 'box'))).strip().lower()
+        self.DOCK_BALL_DIAMETER_M = float(saved_params.get('DOCK_BALL_DIAMETER_M', 0.2))
+
+        # Reverse recovery (state 11) — toggle terpisah buoy dan box.
+        self.RECOVER_BUOY_ENABLED = bool(saved_params.get('RECOVER_BUOY_ENABLED', False))
+        self.RECOVER_BOX_ENABLED = bool(saved_params.get('RECOVER_BOX_ENABLED', True))
+        self.RECOVER_THRUST = float(saved_params.get('RECOVER_THRUST', -0.30))
+        self.RECOVER_DURATION_S = float(saved_params.get('RECOVER_DURATION_S', 0.7))
+        self.RECOVER_DEBOUNCE_FRAMES = int(saved_params.get('RECOVER_DEBOUNCE_FRAMES', 3))
+        self.RECOVER_COOLDOWN_S = float(saved_params.get('RECOVER_COOLDOWN_S', 2.0))
+        self.RECOVER_MAX_COUNT = int(saved_params.get('RECOVER_MAX_COUNT', 2))
+        self.MISSION_GATE_MIN_PASSED = int(saved_params.get('MISSION_GATE_MIN_PASSED', 8))
 
         # YOLO & Video
         self.YOLO_FRAME_SKIP = saved_params.get('YOLO_FRAME_SKIP', 1)
@@ -144,5 +178,9 @@ class Config:
         self.GATE_VERTICAL_TOL_PX = saved_params.get('GATE_VERTICAL_TOL_PX', 110)
         self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 320)
         self.GATE_PASS_COOLDOWN_S = saved_params.get('GATE_PASS_COOLDOWN_S', 3.0)
-        # None = kamera kedua dimatikan (tidak ada retry/backoff).
-        self.SECONDARY_CAMERA_INDEX = _cam_target(saved_params.get('SECONDARY_CAMERA_INDEX', None))
+        # CAM 2: env ASV_CAMERA2 > JSON SECONDARY_CAMERA_INDEX > None.
+        # Jangan pakai ASV_CAMERA untuk kamera kedua (env_override=False).
+        _env_cam2 = os.environ.get('ASV_CAMERA2')
+        _cam2 = _cam_target(_env_cam2) if (_env_cam2 or '').strip() else _cam_target(
+            saved_params.get('SECONDARY_CAMERA_INDEX', None))
+        self.SECONDARY_CAMERA_INDEX = _cam2
