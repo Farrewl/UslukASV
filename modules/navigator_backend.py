@@ -880,6 +880,7 @@ class VisionOffboardNavigator:
             "groundspeed": self.current_groundspeed,
             "gps_fix": self.gps_fix, "gps_sats": self.gps_sats,
             "geofence": self.geofence.status if self.geofence else "UNKNOWN",
+            "gates_passed": int(getattr(self, 'gates_passed', 0)),
             "fsm_state": getattr(self, 'state', 'UNKNOWN') if connected else "DISCONNECTED",
             "mavlink": self.mav_link if connected else None,
             "armed": bool(self.armed) if connected else False,
@@ -1416,7 +1417,7 @@ class VisionOffboardNavigator:
                 synth = self._synthetic_gate_pair(reds, greens, track, sep_est)
                 if synth is not None:
                     spair, sdist, s_sep, sb, scol = synth
-                    self._dbg_gate(f"synth c=({(spair[0]['cx']+spair[1]['cx'])//2}) sep={s_sep:.0f} dist={sdist:.2f} n={self.gates_passed} passed={int(self._gate_passed)}")
+                    self._dbg_gate(f"synth c=({(spair[0]['cx']+spair[1]['cx'])//2}) sep={s_sep:.0f} dist={sdist:.1f} n={self.gates_passed} passed={int(self._gate_passed)}")
                     return spair, sdist
             if (track is not None and track.get('passed')
                     and track['dist'] < 2.5
@@ -1446,11 +1447,30 @@ class VisionOffboardNavigator:
             synth = self._synthetic_pair(b, color, sep_est)
             if synth is not None:
                 spair, sdist = synth
-                self._gate_track = {'pair': spair, 'r': spair[0], 'g': spair[1],
-                                    't': now, 'dist': sdist, 'synthetic': True,
-                                    'passed': bool(self._gate_passed)}
-                self._dbg_gate(f"single->synth c=({(spair[0]['cx']+spair[1]['cx'])//2}) sep={sep_est:.0f} n={self.gates_passed} passed={int(self._gate_passed)}")
-                return spair, sdist
+                ctr_cx = (spair[0]['cx'] + spair[1]['cx']) / 2.0
+                img_cx = float(getattr(self, 'image_center_x', 320.0))
+                # Jangan ikuti proyeksi yang ekstrem ke tepi: buoy tunggal bisa
+                # salah warna/gerbang jauh dan menarik kapal berputar menjauh.
+                if abs(ctr_cx - img_cx) <= 180.0:
+                    # Satu pelampung di tepi + proyeksi pasangan tepat di tengah
+                    # = kapal sedang melewati mulut gate; hitung sekali saja.
+                    spd = getattr(self, 'current_groundspeed', None)
+                    if (not self._gate_passed and sdist <= 1.2
+                            and abs(ctr_cx - img_cx) <= 60.0
+                            and (spd is None or spd >= 0.3)
+                            and now - self._last_gate_pass_t >= cool_s):
+                        self._gate_passed = True
+                        self._last_gate_pass_t = now
+                        self.gates_passed = int(getattr(self, 'gates_passed', 0)) + 1
+                        self._last_pass_sep = float(sep_est)
+                        self._last_pass_dist = float(sdist)
+                        core.sync_gate_state(True, now, self.gates_passed)
+                        print(f"GATE PASS #{self.gates_passed}", flush=True)
+                    self._gate_track = {'pair': spair, 'r': spair[0], 'g': spair[1],
+                                        't': now, 'dist': sdist, 'synthetic': True,
+                                        'passed': bool(self._gate_passed)}
+                    self._dbg_gate(f"single->synth {color} c=({(spair[0]['cx']+spair[1]['cx'])//2}) sep={sep_est:.0f} d={sdist:.2f} n={self.gates_passed} passed={int(self._gate_passed)}")
+                    return spair, sdist
             self._dbg_gate(f"single cx={b['cx']} cy={b['cy']} size={b['box'][2]-b['box'][0]}x{b['box'][3]-b['box'][1]} n={self.gates_passed} passed={int(self._gate_passed)}")
             return (b, b), dist
         pair = (reds_feed[ri], greens_feed[gi])

@@ -21,7 +21,9 @@ read_pid() { [ -s "$PIDDIR/$1.pid" ] && cat "$PIDDIR/$1.pid" || true; }
 
 echo "hentikan demo ASV..."
 # urutan: misi dulu supaya disarm/netral, lalu kamera, bridge, PX4, Gazebo
+systemctl --user stop asv_live_usluk 2>/dev/null || true
 stop_pid usluk "$(read_pid usluk)" 50
+systemctl --user stop asv_live_cam 2>/dev/null || true
 stop_pid ngrok "$(read_pid ngrok)" 15
 stop_pid cam "$(read_pid cam)" 25
 stop_pid bridge "$(read_pid bridge)" 15

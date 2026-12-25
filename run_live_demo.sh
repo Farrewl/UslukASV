@@ -12,6 +12,14 @@ WORLD_PATH="$ASV_ROOT/worlds/$WORLD_FILE"
 WORLD_NAME="${WORLD_FILE%.sdf}"
 PY="$HERE/.venv/bin/python"
 CAM_DEV="${CAM_DEV:-/dev/video10}"
+# Di distrobox: gz/PX4/bridge di container, main+cam+ffmpeg di host.
+if command -v podman >/dev/null 2>&1 && [ -x /usr/bin/ffmpeg ]; then
+  IN_CONTAINER=0
+else
+  IN_CONTAINER=1
+fi
+BRIDGE_PY="${BRIDGE_PY:-python3}"
+PARAM_PY="${PARAM_PY:-python3}"
 LOG="$PIDDIR"
 TUNNEL_DOMAIN="${TUNNEL_DOMAIN:-gracelyn-inbound-uncontagiously.ngrok-free.dev}"
 ASV_WS_PORT="${ASV_WS_PORT:-8765}"
@@ -55,12 +63,12 @@ sleep 3
 sleep 3
 
 setsid env GZ_IP=127.0.0.1 GZ_SIM_RESOURCE_PATH="$ASV_ROOT/models" \
-  "$PY" "$ASV_ROOT/px4_thruster_bridge.py" >"$LOG/bridge.log" 2>&1 </dev/null &
+  "$BRIDGE_PY" "$ASV_ROOT/px4_thruster_bridge.py" >"$LOG/bridge.log" 2>&1 </dev/null &
 echo $! >"$PIDDIR/bridge.pid"
 sleep 1
 
-"$PY" "$ASV_ROOT/px4_set_params.py" >"$LOG/params.log" 2>&1 || true
-"$PY" - >"$LOG/params_extra.log" 2>&1 <<'PY' || true
+"$PARAM_PY" "$ASV_ROOT/px4_set_params.py" >"$LOG/params.log" 2>&1 || true
+"$PARAM_PY" - >"$LOG/params_extra.log" 2>&1 <<'PY' || true
 import time
 from pymavlink import mavutil
 m = mavutil.mavlink_connection('udpin:0.0.0.0:14540', source_system=241)
@@ -83,18 +91,45 @@ print('EXTRA_OK', ok)
 raise SystemExit(0 if ok else 1)
 PY
 
-setsid /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >"$LOG/cam.log" 2>&1 </dev/null &
-echo $! >"$PIDDIR/cam.pid"
+if [ "$IN_CONTAINER" = "0" ]; then
+  setsid /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >"$LOG/cam.log" 2>&1 </dev/null &
+  echo $! >"$PIDDIR/cam.pid"
+else
+  systemctl --user stop asv_live_cam 2>/dev/null || true
+  systemctl --user reset-failed asv_live_cam 2>/dev/null || true
+  systemd-run --user --unit=asv_live_cam --collect \
+    --property=StandardOutput=append:"$LOG/cam.log" \
+    --property=StandardError=append:"$LOG/cam.log" \
+    /bin/bash "$ASV_ROOT/run_cam_bridge.sh" >/dev/null
+  sleep 1
+  systemctl --user show -p MainPID --value asv_live_cam >"$PIDDIR/cam.pid" 2>/dev/null || true
+fi
 sleep 3
 
-(
-  cd "$HERE"
-  setsid env ASV_ACTUATION_MODE=manual ASV_TRACK=B PYTHONUNBUFFERED=1 \
-    OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 ASV_CV_THREADS=2 \
-    "$PY" main.py --cam "$CAM_DEV" --mavlink udpin:0.0.0.0:14540 \
-    >"$LOG/usluk.log" 2>&1 </dev/null &
-  echo $! >"$PIDDIR/usluk.pid"
-)
+if [ "$IN_CONTAINER" = "0" ]; then
+  (
+    cd "$HERE"
+    setsid env ASV_ACTUATION_MODE=manual ASV_TRACK=B PYTHONUNBUFFERED=1 \
+      OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 ASV_CV_THREADS=2 \
+      "$PY" main.py --cam "$CAM_DEV" --mavlink udpin:0.0.0.0:14540 \
+      >"$LOG/usluk.log" 2>&1 </dev/null &
+    echo $! >"$PIDDIR/usluk.pid"
+  )
+else
+  systemctl --user stop asv_live_usluk 2>/dev/null || true
+  systemctl --user reset-failed asv_live_usluk 2>/dev/null || true
+  systemd-run --user --unit=asv_live_usluk --collect \
+    --property=WorkingDirectory="$HERE" \
+    --setenv=ASV_ACTUATION_MODE=manual --setenv=ASV_TRACK=B \
+    --setenv=PYTHONUNBUFFERED=1 --setenv=OMP_NUM_THREADS=2 \
+    --setenv=OPENBLAS_NUM_THREADS=1 --setenv=ASV_CV_THREADS=2 \
+    --property=StandardOutput=append:"$LOG/usluk.log" \
+    --property=StandardError=append:"$LOG/usluk.log" \
+    /bin/bash -c 'cd "$1" && exec .venv/bin/python main.py --cam "$2" --mavlink udpin:0.0.0.0:14540' \
+    _ "$HERE" "$CAM_DEV" >/dev/null
+  sleep 1
+  systemctl --user show -p MainPID --value asv_live_usluk >"$PIDDIR/usluk.pid" 2>/dev/null || true
+fi
 
 for _ in $(seq 1 25); do
   if curl -fsS --max-time 1 http://127.0.0.1:8080/ >/dev/null 2>&1; then break; fi

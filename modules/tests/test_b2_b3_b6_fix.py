@@ -437,3 +437,50 @@ def test_gate_latch_resets_after_track_gap_to_next_gate():
            n.config.GREEN_BALL_CLASS_ID: [_buoy(220, 260, 45)]}
     g2, _ = n._find_best_gate(nxt)
     assert g2 is not None and n.gates_passed == 2
+
+def test_gate_single_center_counts_once_when_crossing():
+    n = _nav()
+    n.image_center_x = 320
+    n._gate_track = None
+    n._last_gate_pass_t = time.time() - 5.0
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(620, 320, 120)],
+            n.config.GREEN_BALL_CLASS_ID: []}
+    for _ in range(4):
+        g, _ = n._find_best_gate(dets)
+    assert g is not None and n.gates_passed == 1 and n._gate_passed
+    # frame berikut masih single/latch -> tidak boleh dobel
+    for _ in range(4):
+        n._find_best_gate(dets)
+    assert n.gates_passed == 1
+
+def test_gate_single_off_center_does_not_count():
+    n = _nav()
+    n.image_center_x = 320
+    n._gate_track = None
+    n._last_gate_pass_t = time.time() - 5.0
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(300, 320, 120)],
+            n.config.GREEN_BALL_CLASS_ID: []}
+    for _ in range(4):
+        n._find_best_gate(dets)
+    assert n.gates_passed == 0 and not n._gate_passed
+
+def test_gate_unpassed_pair_lost_no_coast():
+    n = _nav()
+    n._gate_track = None
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(420, 220, 30)],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(260, 225, 30)]}
+    g1, _ = n._find_best_gate(dets)
+    assert g1 is not None and not n._gate_passed
+    g2, d2 = n._find_best_gate({})
+    assert g2 is None and d2 == float("inf")
+
+def test_gate_single_far_edge_does_not_steer_synthetic():
+    n = _nav()
+    n.image_center_x = 320
+    n._gate_track = None
+    # hijau di x=497 -> proyeksi pusat 797 (terlalu jauh); harus fallback single
+    dets = {n.config.RED_BALL_CLASS_ID: [],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(497, 300, 120)]}
+    for _ in range(4):
+        g, _ = n._find_best_gate(dets)
+    assert g is not None and g[0] is g[1]
