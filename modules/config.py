@@ -92,15 +92,23 @@ class Config:
         self.MAV_SOURCE_SYSTEM = int(os.environ.get('MAV_SOURCE_SYSTEM', '241'))
 
         # Vision Global
-        self.FOCAL_LENGTH_PX = saved_params.get('FOCAL_LENGTH_PX', 400)
+        self.FOCAL_LENGTH_PX = saved_params.get('FOCAL_LENGTH_PX', 350)
         self.VISION_P_GAIN = saved_params.get('VISION_P_GAIN', 1.9)
         self.ROI_TOP_CUTOFF_PERCENT = saved_params.get('ROI_TOP_CUTOFF_PERCENT', 0.20)
 
         # Misi Gate (Buoy)
         self.GATE_WIDTH_METERS = saved_params.get('GATE_WIDTH_METERS', 2.0)  # addendum C
         self.FUZZY_REF_GATE_WIDTH_M = float(saved_params.get('FUZZY_REF_GATE_WIDTH_M', 1.0))
-        self.MIN_BUOY_AREA_PX = saved_params.get('MIN_BUOY_AREA_PX', 80)
+        self.MIN_BUOY_AREA_PX = saved_params.get('MIN_BUOY_AREA_PX', 100)
         self.GATE_AREA_SIMILARITY_RATIO = saved_params.get('GATE_AREA_SIMILARITY_RATIO', 0.5)
+        # Track A = merah kiri/hijau kanan, Track B = hijau kiri/merah kanan.
+        # Env ASV_TRACK menimpa JSON supaya ganti lintasan saat lomba tanpa edit file.
+        _track_env = (os.environ.get('ASV_TRACK') or '').strip().upper()
+        self.TRACK = _track_env or str(saved_params.get('TRACK', 'B')).strip().upper()
+        self.GATE_MIN_AREA_RATIO = float(saved_params.get('GATE_MIN_AREA_RATIO', 0.35))
+        self.GATE_MAX_SEP_H_RATIO = float(saved_params.get('GATE_MAX_SEP_H_RATIO', 10.0))
+        self.GATE_MAX_LOCK_DIST_M = float(saved_params.get('GATE_MAX_LOCK_DIST_M', 9.5))
+        self.SEARCH_WINDUP_MAX_RAD = float(saved_params.get('SEARCH_WINDUP_MAX_RAD', 0.5235988))
 
         # Misi Box Hijau
         self.SEARCH_THRUST = saved_params.get('SEARCH_THRUST', 0.4)
@@ -129,12 +137,12 @@ class Config:
         self.YOLO_INFERENCE_SIZE = saved_params.get('YOLO_INFERENCE_SIZE', 320)
         self.YOLO_CONF = saved_params.get('YOLO_CONF', 0.35)
         # toleransi okulasi: objek tertutup sebagian jangan langsung hilang
-        self.DETECTION_HOLD_FRAMES = saved_params.get('DETECTION_HOLD_FRAMES', 8)
+        self.DETECTION_HOLD_FRAMES = saved_params.get('DETECTION_HOLD_FRAMES', 2)
         self.DETECTION_CONFIRM_FRAMES = saved_params.get('DETECTION_CONFIRM_FRAMES', 2)
         self.BOX_ASPECT_MIN = saved_params.get('BOX_ASPECT_MIN', 0.35)
         self.BOX_ASPECT_MAX = saved_params.get('BOX_ASPECT_MAX', 2.5)
         self.GATE_VERTICAL_TOL_PX = saved_params.get('GATE_VERTICAL_TOL_PX', 110)
-        self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 500)
+        self.GATE_PASS_PIXEL_W = saved_params.get('GATE_PASS_PIXEL_W', 320)
         self.GATE_PASS_COOLDOWN_S = saved_params.get('GATE_PASS_COOLDOWN_S', 3.0)
         # None = kamera kedua dimatikan (tidak ada retry/backoff).
         self.SECONDARY_CAMERA_INDEX = _cam_target(saved_params.get('SECONDARY_CAMERA_INDEX', None))

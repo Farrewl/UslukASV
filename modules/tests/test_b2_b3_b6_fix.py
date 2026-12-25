@@ -94,15 +94,24 @@ def test_b3_gate_pass_counted_once_with_cooldown():
     n._find_best_gate(wide)
     assert n.gates_passed == 1
 
-    # cooldown habis, flag belum dikonsumsi -> gerbang tetap terlihat -> hitung lagi
+    # cooldown habis tapi masih di zona pass -> latch menahan, tidak double-count
     n._last_gate_pass_t = time.time() - 10.0
     n._find_best_gate(wide)
-    assert n.gates_passed == 2
+    assert n.gates_passed == 1
+    assert n._gate_passed is True
 
-    # setelah konsumsi (reset oleh FSM) gerbang berikutnya dihitung lagi
-    n._gate_passed = False
+    # keluar zona pass -> latch reset
+    narrow = {n.config.RED_BALL_CLASS_ID: [_buoy(400, 180, 40)],
+              n.config.GREEN_BALL_CLASS_ID: [_buoy(240, 185, 40)]}
+    gate, _ = n._find_best_gate(narrow)
+    assert gate is not None
+    assert n._gate_passed is False
+    assert n.gates_passed == 1
+
+    # masuk zona pass lagi (gerbang berikutnya) dihitung
     n._find_best_gate(wide)
-    assert n.gates_passed == 3
+    assert n.gates_passed == 2
+    assert n._gate_passed is True
 
 
 # ------------------------------------------------------------------ B6
@@ -254,3 +263,177 @@ def test_b9_battery_hysteresis_recovery():
     assert n._batt_failsafe is False
 
 
+
+
+# ------------------------------------------------------------------ 5.12
+def test_gate_rejects_too_far_pair():
+    n = _nav()
+    # sep kecil -> estimasi jarak > GATE_MAX_LOCK_DIST_M -> tolak
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(335, 180, 16)],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(305, 183, 16)]}
+    gate, dist = n._find_best_gate(dets)
+    assert gate is None
+    assert dist == float("inf")
+
+
+def test_search_setpoint_accumulates_and_clamps():
+    n = _nav()
+    n.current_state = "VISION_NAV"
+    n.current_yaw_rad = 0.0
+    n.processing_height = 360
+    n.image_center_x = 320
+    n._search_yaw_sp = None
+    n._search_status_prev = None
+    n.config.MISSION_ENABLED = True
+
+    def step(actual_yaw, now, dt=0.1):
+        return n._run_fsm(None, {}, dt, now, 0.0, actual_yaw, "GATE_SEARCH",
+                          None, None, None, float("inf"), float("inf"), float("inf"))
+
+    # actual yaw tetap 0: target harus naik tiap loop (akumulasi), bukan 1 langkah
+    _, y1, st1, *_ = step(0.0, 1.0)
+    _, y2, st2, *_ = step(0.0, 1.1)
+    _, y3, st3, *_ = step(0.0, 1.2)
+    assert st1 == "GATE_SEARCH" and st2 == "GATE_SEARCH" and st3 == "GATE_SEARCH"
+    assert abs((y2 - y1) - 0.1 * 0.349066) < 1e-6
+    assert abs((y3 - y2) - 0.1 * 0.349066) < 1e-6
+
+    # anti-windup: target tidak boleh lebih dari 30 deg dari yaw aktual
+    y = y3
+    for i in range(30):
+        _, y, st, *_ = step(0.0, 1.3 + i * 0.1)
+        assert st == "GATE_SEARCH"
+    assert abs(y) <= 0.5235988 + 1e-6
+
+    # keluar search (state selesai) -> setpoint direset
+    n.current_state = "MISSION_COMPLETE"
+    _, _, st_done, *_ = step(0.0, 10.0)
+    assert st_done == "FINISHED"
+    assert n._search_yaw_sp is None
+
+
+def test_gate_temporal_lock_ignores_distractor():
+    n = _nav()
+    n._gate_track = None
+    a = {n.config.RED_BALL_CLASS_ID: [_buoy(420, 220, 30)],
+         n.config.GREEN_BALL_CLASS_ID: [_buoy(260, 225, 30)]}
+    g1, d1 = n._find_best_gate(a)
+    assert g1 is not None and abs(d1 - 4.375) < 0.1
+    # frame berikut: pasangan A bergeser sedikit, muncul pasangan peniru lebih besar
+    b = {n.config.RED_BALL_CLASS_ID: [_buoy(425, 220, 30), _buoy(600, 300, 45)],
+         n.config.GREEN_BALL_CLASS_ID: [_buoy(262, 225, 30), _buoy(500, 300, 45)]}
+    g2, d2 = n._find_best_gate(b)
+    assert g2 is not None
+    assert reverse_cx(g2[0]) == 425 and reverse_cx(g2[1]) == 262
+
+
+def reverse_cx(box):
+    return box['cx']
+
+
+def test_gate_new_pair_farther_in_pass_zone_counts():
+    n = _nav()
+    n._gate_track = None
+    close = {n.config.RED_BALL_CLASS_ID: [_buoy(630, 240, 50)],
+             n.config.GREEN_BALL_CLASS_ID: [_buoy(170, 240, 50)]}
+    g1, d1 = n._find_best_gate(close)
+    assert g1 is not None and d1 < 1.8
+    assert n.gates_passed == 1 and n._gate_passed
+    n._last_gate_pass_t -= 5.0  # cooldown lewat
+    # gerbang berikutnya langsung terlihat di zona pass, jarak lebih jauh
+    nxt = {n.config.RED_BALL_CLASS_ID: [_buoy(480, 240, 50)],
+           n.config.GREEN_BALL_CLASS_ID: [_buoy(150, 240, 50)]}
+    g2, d2 = n._find_best_gate(nxt)
+    assert g2 is not None and d2 > d1 + 0.2
+    assert n.gates_passed == 2
+
+def test_gate_close_pair_coasts_when_buoys_lost():
+    n = _nav()
+    n._gate_track = None
+    close = {n.config.RED_BALL_CLASS_ID: [_buoy(490, 240, 40)],
+             n.config.GREEN_BALL_CLASS_ID: [_buoy(150, 245, 40)]}
+    g1, d1 = n._find_best_gate(close)
+    assert g1 is not None and d1 < 2.5
+    g2, d2 = n._find_best_gate({})
+    assert g2 is not None and d2 < 2.5
+    assert g2[0] is g1[0]
+
+def test_gate_temporal_lock_prefers_large_target_over_small_duplicate():
+    n = _nav()
+    n._gate_track = None
+    seed = {n.config.RED_BALL_CLASS_ID: [_buoy(420, 220, 30)],
+            n.config.GREEN_BALL_CLASS_ID: [_buoy(260, 225, 30)]}
+    g1, _ = n._find_best_gate(seed)
+    assert g1 is not None
+    # dekat posisi lama muncul kotak kecil (pantulan) dan kotak pelampung asli
+    # yang membesar; kunci temporal harus memilih kotak besar
+    nxt = {n.config.RED_BALL_CLASS_ID: [_buoy(423, 220, 18), _buoy(520, 260, 60)],
+           n.config.GREEN_BALL_CLASS_ID: [_buoy(262, 225, 18), _buoy(250, 265, 60)]}
+    g2, _ = n._find_best_gate(nxt)
+    assert g2 is not None
+    assert g2[0]['cx'] == 520 and g2[1]['cx'] == 250
+
+def test_gate_synthetic_pair_homes_toward_missing_buoy_track_b():
+    n = _nav()
+    n.config.TRACK = 'B'
+    n._gate_track = {'pair': (_buoy(620, 240, 50), _buoy(120, 240, 50)),
+                     'r': _buoy(620, 240, 50), 'g': _buoy(120, 240, 50),
+                     't': time.time(), 'dist': 1.4, 'passed': True}
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(300, 300, 80)]}
+    gate, dist = n._find_best_gate(dets)
+    assert gate is not None
+    assert gate[0]['cx'] == 300 and gate[1]['cx'] == -340  # hijau kiri
+    assert gate[0]['cx'] + gate[1]['cx'] < 2 * 320  # tengah gate di kiri
+
+def test_gate_synthetic_pair_homes_toward_missing_buoy_track_a():
+    n = _nav()
+    n.config.TRACK = 'A'
+    n._gate_track = {'pair': (_buoy(120, 240, 50), _buoy(620, 240, 50)),
+                     'r': _buoy(120, 240, 50), 'g': _buoy(620, 240, 50),
+                     't': time.time(), 'dist': 1.4, 'passed': True}
+    dets = {n.config.RED_BALL_CLASS_ID: [_buoy(300, 300, 80)]}
+    gate, _ = n._find_best_gate(dets)
+    assert gate is not None
+    assert gate[0]['cx'] == 300 and gate[1]['cx'] == 940  # hijau kanan
+
+def test_gate6_gate8_new_pair_after_cooldown_counts_once():
+    """Regresi Gate 6/8: pasangan gerbang baru sudah di zona pass saat
+    cooldown habis. Track lama sempat ter-refresh ke gerbang baru; hitungan
+    tetap harus bertambah satu, lalu tidak double-count selama masih pass."""
+    n = _nav()
+    n._gate_track = None
+    gate_a = {n.config.RED_BALL_CLASS_ID: [_buoy(630, 240, 50)],
+              n.config.GREEN_BALL_CLASS_ID: [_buoy(130, 240, 50)]}  # sep 500
+    g1, d1 = n._find_best_gate(gate_a)
+    assert g1 is not None and n.gates_passed == 1 and n._gate_passed
+    # gerbang berikutnya tampak saat cooldown masih berjalan (di zona pass)
+    n._last_gate_pass_t = time.time() - 0.5
+    gate_b = {n.config.RED_BALL_CLASS_ID: [_buoy(560, 260, 45)],
+              n.config.GREEN_BALL_CLASS_ID: [_buoy(200, 260, 45)]}  # sep 360
+    g2, d2 = n._find_best_gate(gate_b)
+    assert g2 is not None and d2 > d1
+    assert n.gates_passed == 1
+    # cooldown lewat; pasangan yang sama adalah gerbang baru -> dihitung sekali
+    n._last_gate_pass_t = time.time() - 5.0
+    g3, _ = n._find_best_gate(gate_b)
+    assert g3 is not None and n.gates_passed == 2 and n._gate_passed
+    # tetap di zona pass setelah cooldown -> latch menahan double-count
+    n._last_gate_pass_t = time.time() - 5.0
+    g4, _ = n._find_best_gate(gate_b)
+    assert g4 is not None and n.gates_passed == 2
+
+def test_gate_latch_resets_after_track_gap_to_next_gate():
+    n = _nav()
+    n._gate_track = None
+    gate_a = {n.config.RED_BALL_CLASS_ID: [_buoy(620, 240, 50)],
+              n.config.GREEN_BALL_CLASS_ID: [_buoy(160, 240, 50)]}
+    g1, d1 = n._find_best_gate(gate_a)
+    assert g1 is not None and n.gates_passed == 1 and n._gate_passed
+    # gerbang lama sempat membesar lalu hilang (gap), gerbang baru muncul
+    # dengan sep lebih kecil dari track terakhir tetapi masih zona pass.
+    n._last_gate_pass_t = time.time() - 5.0
+    n._gate_track['t'] = time.time() - 0.6
+    nxt = {n.config.RED_BALL_CLASS_ID: [_buoy(560, 260, 45)],
+           n.config.GREEN_BALL_CLASS_ID: [_buoy(220, 260, 45)]}
+    g2, _ = n._find_best_gate(nxt)
+    assert g2 is not None and n.gates_passed == 2

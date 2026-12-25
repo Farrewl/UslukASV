@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>ATERKIA ASV</title>
+  <title>ATERKIA ASV UNDIP</title>
   <style>
     /* ==================== TOKEN & DASAR ==================== */
     :root{
@@ -132,7 +132,7 @@
     /* ==================== KERANGKA LAYOUT ==================== */
     .layout{
       display:grid;
-      grid-template-columns:minmax(0,44fr) minmax(0,56fr);
+      grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);
       gap:10px;
       flex:1 1 auto;
       min-width:0;
@@ -140,7 +140,16 @@
       overflow:hidden;
       padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
     }
-    .leftcol,.rightcol{
+    .leftcol{
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      grid-template-rows:repeat(2,minmax(0,1fr));
+      gap:10px;
+      min-width:0;
+      min-height:0;
+      overflow:hidden;
+    }
+    .rightcol{
       display:flex;
       flex-direction:column;
       gap:10px;
@@ -159,8 +168,6 @@
       background:var(--card);
       border:2px solid var(--ink);
     }
-    .vcard.main{flex:1.4 1 0}
-    .vcard.sec{flex:1 1 0}
     .vhead{
       display:flex;
       align-items:center;
@@ -201,13 +208,28 @@
       white-space:nowrap;
       font-weight:600;
     }
-    .viewport{
-      position:relative;
+    .frame-area{
+      display:flex;
+      align-items:center;
+      justify-content:center;
       flex:1 1 auto;
       min-width:0;
       min-height:0;
       overflow:hidden;
+      container-type:size;
+    }
+    .viewport{
+      position:relative;
+      width:100%;
+      width:min(100cqw,calc(100cqh * 4 / 3));
+      max-width:100%;
+      max-height:100%;
+      aspect-ratio:4 / 3;
+      min-width:0;
+      min-height:0;
+      overflow:hidden;
       background:var(--navy);
+      border:1.5px solid var(--ink);
     }
     #video,#video2{
       position:absolute;
@@ -229,24 +251,13 @@
       font-weight:700;
     }
 
-    /* ==================== BARIS CAPTURE ==================== */
-    .captures{
-      display:grid;
-      grid-template-columns:repeat(2,minmax(0,1fr));
-      gap:10px;
-      flex:0 0 clamp(70px,10.5vh,92px);
-      min-width:0;
-      min-height:0;
-      overflow:hidden;
-    }
+    /* ==================== KARTU CAPTURE ==================== */
     .capture{
       display:flex;
       flex-direction:column;
-      gap:2px;
       min-width:0;
       min-height:0;
       overflow:hidden;
-      padding:6px 8px;
       background:var(--card);
       border:2px solid var(--ink);
     }
@@ -255,22 +266,32 @@
       overflow:hidden;
       white-space:nowrap;
       text-overflow:ellipsis;
-      font-size:9px;
+      font-size:10px;
       font-weight:800;
     }
+    .cap-viewport{
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      text-align:center;
+    }
     .cap-empty{
-      margin-top:auto;
-      color:var(--muted);
+      color:#8fa3b4;
       font-size:11px;
       font-weight:700;
     }
     .cap-meta{
+      flex:0 0 16px;
       min-width:0;
+      min-height:0;
       overflow:hidden;
+      padding:0 8px;
+      border-top:1px solid var(--sep);
+      color:var(--muted);
       white-space:nowrap;
       text-overflow:ellipsis;
-      color:var(--muted);
       font-size:9px;
+      line-height:16px;
     }
 
     /* ==================== PETA TRAJEKTORI ==================== */
@@ -528,7 +549,7 @@
     <header class="topbar">
       <div class="topbar-main">
         <img id="mini-logo" src="./profile.webp" alt="Aterkia">
-        <span class="brand">ATERKIA ASV</span>
+        <span class="brand">ATERKIA ASV UNDIP</span>
         <span class="kki">KKI 2026</span>
         <span class="pill disconnected" id="pill-conn"><i class="dot"></i><span id="conn-text">DISCONNECTED</span></span>
         <span class="pill" id="pill-arm"><b id="arm-text">DISARMED</b></span>
@@ -549,9 +570,11 @@
             <span class="camname"><i class="sq blue"></i>CAM 1</span>
             <span class="fps" id="fps1">— FPS</span>
           </div>
-          <div class="viewport">
-            <span class="no-feed" id="empty1">NO FEED</span>
-            <img id="video" alt="">
+          <div class="frame-area">
+            <div class="viewport">
+              <span class="no-feed" id="empty1">NO FEED</span>
+              <img id="video" alt="">
+            </div>
           </div>
         </div>
 
@@ -560,23 +583,32 @@
             <span class="camname"><i class="sq yellow"></i>CAM 2</span>
             <span class="fps" id="fps2">— FPS</span>
           </div>
-          <div class="viewport">
-            <span class="no-feed" id="empty2">NO FEED</span>
-            <img id="video2" alt="">
+          <div class="frame-area">
+            <div class="viewport">
+              <span class="no-feed" id="empty2">NO FEED</span>
+              <img id="video2" alt="">
+            </div>
           </div>
         </div>
 
-        <div class="captures">
-          <div class="capture">
-            <span class="cap-title">SURFACE (HIJ)</span>
-            <span class="cap-empty">NO CAPTURE</span>
-            <span class="cap-meta" id="cap-surface-meta">meta: —</span>
+        <div class="capture">
+          <div class="vhead"><span class="cap-title">SURFACE (HIJ)</span></div>
+          <div class="frame-area">
+            <div class="viewport cap-viewport">
+              <span class="cap-empty">NO CAPTURE</span>
+            </div>
           </div>
-          <div class="capture">
-            <span class="cap-title">UNDERWATER (B)</span>
-            <span class="cap-empty">NO CAPTURE</span>
-            <span class="cap-meta" id="cap-underwater-meta">meta: —</span>
+          <div class="cap-meta" id="cap-surface-meta">meta: —</div>
+        </div>
+
+        <div class="capture">
+          <div class="vhead"><span class="cap-title">UNDERWATER (B)</span></div>
+          <div class="frame-area">
+            <div class="viewport cap-viewport">
+              <span class="cap-empty">NO CAPTURE</span>
+            </div>
           </div>
+          <div class="cap-meta" id="cap-underwater-meta">meta: —</div>
         </div>
       </section>
 
@@ -654,7 +686,7 @@
 
   <div id="standby" class="standby" data-state="disconnected">
     <div class="sb-inner">
-      <div class="sb-banner"><span id="sb-banner-text">ATERKIA ASV</span></div>
+      <div class="sb-banner"><span id="sb-banner-text">ATERKIA ASV UNDIP</span></div>
       <div class="sb-status"><i id="sb-dot"></i><span id="sb-status-text">DISCONNECTED</span></div>
     </div>
   </div>
@@ -803,7 +835,7 @@ function setStandby(state) {
     return;
   }
   el.classList.remove("done", "lift");
-  setText("sb-banner-text", "ATERKIA ASV");
+  setText("sb-banner-text", "ATERKIA ASV UNDIP");
   setText("sb-status-text", state === "connecting" ? "CONNECTING" : "DISCONNECTED");
 }
 

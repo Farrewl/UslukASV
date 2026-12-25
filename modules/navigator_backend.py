@@ -222,6 +222,7 @@ class VisionOffboardNavigator:
         self._gate_passed = False
         self.gates_passed = 0
         self._last_gate_pass_t = 0.0
+        self._gate_track = None
         self.frame_counter = 0
         self.last_detections = {}
         self.staleness = Staleness(frame_ttl_s=getattr(self.config, 'CAM_STALE_S', 0.5),
@@ -1154,11 +1155,27 @@ class VisionOffboardNavigator:
         red_in = red_dist
         if red_box and (math.isinf(red_in) or red_in != red_in):
             red_in = 1e6
+        # Rust hanya menambah satu dt ke current_yaw; kalau base-nya yaw aktual
+        # tiap loop, setpoint search cuma berputar ~1 deg/frame. Pakai setpoint
+        # sebelumnya selama masih search, clamp anti-windup +-30 deg dari yaw aktual.
+        search_statuses = ("GATE_SEARCH", "BUOY_TRACK", "APPROACH_BOX_SEARCH",
+                           "APPROACH_BLUE_BOX_SEARCH", "APPROACH_RED_BOX_SEARCH")
+        actual_yaw = target_yaw
+        base_yaw = actual_yaw
+        max_off = float(getattr(self.config, 'SEARCH_WINDUP_MAX_RAD', 0.5235988))
+        if (getattr(self, '_search_status_prev', None) in search_statuses
+                and getattr(self, '_search_yaw_sp', None) is not None):
+            base_yaw = self._search_yaw_sp
+            off = self._normalize_angle(base_yaw - actual_yaw)
+            if off > max_off:
+                base_yaw = self._normalize_angle(actual_yaw + max_off)
+            elif off < -max_off:
+                base_yaw = self._normalize_angle(actual_yaw - max_off)
         try:
             st, thrust, target_yaw, st_code, photo = core.step(
                 gate_dist if gate else float('inf'), gate_err, gate_single,
                 box_in if box_present else float('inf'), box_offset,
-                red_in if red_box else float('inf'), now, dt, target_yaw)
+                red_in if red_box else float('inf'), now, dt, base_yaw)
         except Exception as e:
             print(f"ERROR: MissionCore gagal: {e}; thrust=0")
             return 0.0, 0.0, "RUST_FAULT", gate, box, red_box, gate_dist, box_dist, red_dist
@@ -1181,6 +1198,17 @@ class VisionOffboardNavigator:
             status = self.FSM_STATUS.get(st_code, "VISION_NAV")
         else:
             status = new_state
+        if status in search_statuses:
+            # clamp akhir ke +-30 deg dari yaw aktual (anti-windup)
+            off = self._normalize_angle(target_yaw - actual_yaw)
+            if off > max_off:
+                target_yaw = self._normalize_angle(actual_yaw + max_off)
+            elif off < -max_off:
+                target_yaw = self._normalize_angle(actual_yaw - max_off)
+            self._search_yaw_sp = target_yaw
+        else:
+            self._search_yaw_sp = None
+        self._search_status_prev = status
         return thrust, target_yaw, status, gate, box, red_box, gate_dist, box_dist, red_dist
 
     # ============================================================ vision
@@ -1248,6 +1276,78 @@ class VisionOffboardNavigator:
         self.staleness.set_cache(detections)
         return detections
 
+    def _dbg_gate(self, msg):
+        if getattr(self, '_gate_dbg', None) is None:
+            self._gate_dbg = bool(os.environ.get('ASV_DEBUG_GATE'))
+        if self._gate_dbg:
+            print(f"DBG t={time.time():.3f} {msg}", flush=True)
+
+    @staticmethod
+    def _nearest_box(boxes, ref, max_d):
+        # Kotak duplikat kecil (pantulan) sering muncul di dekat posisi lama;
+        # ambil kandidat terbesar dalam radius supaya pelampung dekat gate
+        # yang membesar cepat tetap terlacak.
+        best, best_key = None, None
+        if not ref:
+            return None
+        for b in boxes:
+            d = math.hypot(b['cx'] - ref['cx'], b['cy'] - ref['cy'])
+            if d <= max_d:
+                key = (b['area'], -d)
+                if best is None or key > best_key:
+                    best, best_key = b, key
+        return best
+
+    def _synthetic_gate_pair(self, reds, greens, track, sep_est):
+        """Pasangan sintetis dari satu pelampung dominan baru.
+
+        Pelampung sisi lain diproyeksikan pada sisi polaritas Track A/B
+        dengan sep terakhir, sehingga kemudi tetap mengarah ke tengah gate
+        saat salah satu pelampung terpotong/terhalau haluan.
+        """
+        old_boxes = (track.get('r'), track.get('g'))
+        cand = [(b, 'r') for b in reds] + [(b, 'g') for b in greens]
+        qualified = []
+        for b, color in cand:
+            ref = track.get('r') if color == 'r' else track.get('g')
+            ref_area = ref.get('area', 0) if isinstance(ref, dict) else 0
+            near = any(ob is not None and
+                       math.hypot(b['cx'] - ob['cx'], b['cy'] - ob['cy']) <= 120.0
+                       for ob in old_boxes)
+            min_area = max(400.0, (1.5 if near else 0.5) * ref_area)
+            if b['area'] >= min_area:
+                qualified.append((b, color))
+        if not qualified:
+            return None
+        b, color = max(qualified, key=lambda c: c[0]['area'])
+        h = max(1.0, b['box'][3] - b['box'][1])
+        sep_est = max(80.0, min(800.0, 8.0 * h))
+        synth = self._synthetic_pair(b, color, sep_est)
+        if synth is None:
+            return None
+        spair, sdist = synth
+        return spair, sdist, sep_est, b, color
+
+    def _synthetic_pair(self, b, color, sep_est):
+        green_left = str(getattr(self.config, 'TRACK', 'B')).strip().upper() != 'A'
+        if color == 'r':
+            gcx = b['cx'] - sep_est if green_left else b['cx'] + sep_est
+            gb = dict(b); gb['cx'] = int(round(gcx))
+            pair = (b, gb)
+        else:
+            rcx = b['cx'] + sep_est if green_left else b['cx'] - sep_est
+            rb = dict(b); rb['cx'] = int(round(rcx))
+            pair = (rb, b)
+        try:
+            sdist = rc.estimate_distance(
+                sep_est, self.config.GATE_WIDTH_METERS,
+                self.config.FOCAL_LENGTH_PX)
+        except Exception:
+            return None
+        if not math.isfinite(sdist) or sdist <= 0.0:
+            return None
+        return pair, sdist
+
     def _find_best_gate(self, dets):
         reds = [b for b in dets.get(self.config.RED_BALL_CLASS_ID, [])
                 if b['area'] >= self.config.MIN_BUOY_AREA_PX]
@@ -1258,24 +1358,111 @@ class VisionOffboardNavigator:
         core.sync_gate_state(getattr(self, '_gate_passed', False),
                              getattr(self, '_last_gate_pass_t', 0.0),
                              getattr(self, 'gates_passed', 0))
-        ok, ri, gi, single, dist = core.gate_select(reds, greens, time.time())
+        now = time.time()
+        track = getattr(self, '_gate_track', None)
+        if (track is not None and not track.get('passed')
+                and now - track['t'] < 0.8
+                and track['dist'] < 8.0):
+            # kunci temporal: hanya pasangan di sekitar gate yang sedang dilacak
+            rsel = self._nearest_box(reds, track['r'], 160.0)
+            gsel = self._nearest_box(greens, track['g'], 160.0)
+            if rsel is not None and gsel is not None:
+                reds_feed, greens_feed = [rsel], [gsel]
+            else:
+                reds_feed, greens_feed = reds, greens
+        else:
+            reds_feed, greens_feed = reds, greens
+        ok, ri, gi, single, dist = core.gate_select(reds_feed, greens_feed, now)
+        # Gerbang berikutnya bisa langsung terlihat di zona pass setelah coast
+        # gerbang lama (jarak antar gerbang 2.7-3.5 m). Kalau jarak pasangan baru
+        # lebih jauh dari track lama dan cooldown lewat, itu gerbang baru: buka
+        # latch lalu evaluasi ulang supaya tetap dihitung.
+        cool_s = float(getattr(self.config, 'GATE_PASS_COOLDOWN_S', 1.2))
+        old_tr = getattr(self, '_gate_track', None)
+        if (ok and not single and self._gate_passed and old_tr is not None
+                and now - self._last_gate_pass_t >= cool_s):
+            new_sep = abs(reds_feed[ri]['cx'] - greens_feed[gi]['cx'])
+            pass_sep = float(getattr(self, '_last_pass_sep', 0.0) or 0.0)
+            pass_dist = float(getattr(self, '_last_pass_dist', 0.0) or 0.0)
+            old_sep = abs(old_tr['pair'][0]['cx'] - old_tr['pair'][1]['cx'])
+            gap = (now - old_tr['t']) > 0.3
+            new_gate = (dist > pass_dist + 0.2 or
+                        (pass_sep > 0.0 and new_sep < pass_sep - 20.0) or
+                        (gap and old_sep > 0.0 and new_sep < old_sep - 40.0) or
+                        bool(old_tr.get('synthetic')))
+            if new_gate:
+                self._gate_passed = False
+                core.sync_gate_state(False, self._last_gate_pass_t, self.gates_passed)
+                ok, ri, gi, single, dist = core.gate_select(reds_feed, greens_feed, now)
+        prev_gates = self.gates_passed
         self._gate_passed = core.gate_passed
         self._last_gate_pass_t = core.last_gate_pass_t
         self.gates_passed = core.gates_passed
+        if self.gates_passed != prev_gates:
+            if ok and not single:
+                self._last_pass_sep = abs(reds_feed[ri]['cx'] - greens_feed[gi]['cx'])
+                self._last_pass_dist = dist
+            print(f"GATE PASS #{self.gates_passed}", flush=True)
         self._single_count = core.single_count
         self._single_buoy = bool(single)
-        if not ok:
+        # Coast: palang gerbang dekat sering tersisa satu pelampung; jangan
+        # langsung spin BUOY_TRACK sebelum haluan melewati garis gerbang.
+        if not ok or single:
+            age = (now - track['t']) if track is not None else 1e9
+            if (track is not None
+                    and ((track.get('passed') and track['dist'] < 2.5 and age < 3.0)
+                         or (not track.get('passed') and track['dist'] < 8.0 and age < 0.8))):
+                sep_est = abs(track['pair'][0]['cx'] - track['pair'][1]['cx'])
+                synth = self._synthetic_gate_pair(reds, greens, track, sep_est)
+                if synth is not None:
+                    spair, sdist, s_sep, sb, scol = synth
+                    self._dbg_gate(f"synth c=({(spair[0]['cx']+spair[1]['cx'])//2}) sep={s_sep:.0f} dist={sdist:.2f} n={self.gates_passed} passed={int(self._gate_passed)}")
+                    return spair, sdist
+            if (track is not None and track.get('passed')
+                    and track['dist'] < 2.5
+                    and now - track['t'] < 1.6):
+                self._dbg_gate(f"coast td={track['dist']:.2f} ok={int(ok)} single={int(single)} r={len(reds)} g={len(greens)} n={self.gates_passed} passed={int(self._gate_passed)}")
+                return track['pair'], track['dist']
             if not single:
                 self._single_candidate = None
                 self._single_buoy = False
                 if not reds and not greens:
                     self._single_count = 0
-            return None, float('inf')
-        if single:
-            b = reds[0] if reds else greens[0]
+            if not ok:
+                self._dbg_gate(f"none r={len(reds)} g={len(greens)} single={int(single)} n={self.gates_passed} passed={int(self._gate_passed)}")
+                return None, float('inf')
+            # Satu pelampung stabil: arahkan ke tengah gate dengan
+            # memproyeksikan pasangan sisi polaritas, bukan spin buta.
+            if reds and not greens:
+                b, color = reds[0], 'r'
+            elif greens and not reds:
+                b, color = greens[0], 'g'
+            else:
+                b = reds_feed[0] if reds_feed else greens_feed[0]
+                color = 'r' if reds_feed else 'g'
             self._single_candidate = (b['cx'] // 20, b['cy'] // 20, b['area'] // 100)
+            h = max(1.0, b['box'][3] - b['box'][1])
+            sep_est = max(80.0, min(600.0, 8.0 * h))
+            synth = self._synthetic_pair(b, color, sep_est)
+            if synth is not None:
+                spair, sdist = synth
+                self._gate_track = {'pair': spair, 'r': spair[0], 'g': spair[1],
+                                    't': now, 'dist': sdist, 'synthetic': True,
+                                    'passed': bool(self._gate_passed)}
+                self._dbg_gate(f"single->synth c=({(spair[0]['cx']+spair[1]['cx'])//2}) sep={sep_est:.0f} n={self.gates_passed} passed={int(self._gate_passed)}")
+                return spair, sdist
+            self._dbg_gate(f"single cx={b['cx']} cy={b['cy']} size={b['box'][2]-b['box'][0]}x{b['box'][3]-b['box'][1]} n={self.gates_passed} passed={int(self._gate_passed)}")
             return (b, b), dist
-        pair = (reds[ri], greens[gi])
+        pair = (reds_feed[ri], greens_feed[gi])
+        max_dist = getattr(self.config, 'GATE_MAX_LOCK_DIST_M', 9.5)
+        if dist > max_dist:
+            self._dbg_gate(f"toofar dist={dist:.2f} sep={abs(pair[0]['cx']-pair[1]['cx'])} n={self.gates_passed}")
+            return None, float('inf')
+        self._gate_track = {'pair': pair, 'r': pair[0], 'g': pair[1],
+                            't': now, 'dist': dist,
+                            'passed': bool(self._gate_passed)}
+        sep=abs(pair[0]['cx']-pair[1]['cx'])
+        self._dbg_gate(f"pair r=({pair[0]['cx']},{pair[0]['cy']},{pair[0]['box'][2]-pair[0]['box'][0]}x{pair[0]['box'][3]-pair[0]['box'][1]}) g=({pair[1]['cx']},{pair[1]['cy']},{pair[1]['box'][2]-pair[1]['box'][0]}x{pair[1]['box'][3]-pair[1]['box'][1]}) sep={sep} dist={dist:.2f} trk={int(bool(track))} n={self.gates_passed} passed={int(self._gate_passed)}")
         return pair, dist
 
     def _calculate_yaw_error(self, best_obj, distance_m, lateral_offset_m=0.0):

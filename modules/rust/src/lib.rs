@@ -925,6 +925,7 @@ pub unsafe extern "C" fn mission_select_gate(
     let m = match m.as_mut() { Some(v) => v, None => return 0 };
     let cfg = match cfg.as_ref() { Some(v) => v, None => return 0 };
     if out_dist.is_null() { return 0; }
+    let cooling = (now - m.last_gate_pass_t) < cfg.gate_pass_cooldown_s;
     *out_dist = f64::INFINITY;
     if !out_r.is_null() { *out_r = -1; }
     if !out_g.is_null() { *out_g = -1; }
@@ -986,9 +987,9 @@ pub unsafe extern "C" fn mission_select_gate(
     let pass = sep > cfg.gate_pass_px
         || (*rf.as_ptr().add(rr as usize * 5 + 1)).min(*gf.as_ptr().add(gg as usize * 5 + 1))
             > cfg.processing_height - 30.0;
-    let cooling = (now - m.last_gate_pass_t) < cfg.gate_pass_cooldown_s;
     if pass {
-        if !(m.gate_passed != 0 && cooling) {
+        // latch: hitung hanya sekali per zona pass (gate_passed harus sudah di-reset)
+        if m.gate_passed == 0 && (m.gates_passed == 0 || !cooling) {
             m.gate_passed = 1;
             m.last_gate_pass_t = now;
             m.gates_passed = m.gates_passed.saturating_add(1);
@@ -1435,6 +1436,71 @@ mod core_tests {
             assert_eq!(mission_select_gate(&mut m, &cfg, none.as_ptr(), 0, none.as_ptr(), 0,
                                            20.0, &mut r, &mut g, &mut s, &mut d), 0);
             assert_eq!(m.single_count, 0);
+        }
+    }
+
+    #[test]
+    fn mission_gate_pass_latch_no_double_count_after_cooldown() {
+        unsafe {
+            let cfg = mission_cfg_fixture(1);
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            let mut r = -1; let mut g = -1; let mut s = 0; let mut d = 0.0;
+            let red_hi = [410.0, 456.0, 24.0, 24.0, 600.0];
+            let grn_hi = [230.0, 455.0, 24.0, 24.0, 580.0];
+            // pass pertama di t=1
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 1);
+            // masih di zona pass setelah cooldown lewat: tidak boleh double-count
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           4.5, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 1);
+            assert_eq!(m.gate_passed, 1);
+            // keluar zona pass -> latch reset
+            let red_lo = [410.0, 100.0, 24.0, 24.0, 600.0];
+            let grn_lo = [230.0, 100.0, 24.0, 24.0, 580.0];
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_lo.as_ptr(), 1, grn_lo.as_ptr(), 1,
+                                           5.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gate_passed, 0);
+            // pass berikutnya (gerbang berbeda) dihitung lagi
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           7.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 2);
+        }
+    }
+
+    #[test]
+    fn mission_gate_latch_blocks_double_count_across_missing_frames() {
+        unsafe {
+            let cfg = mission_cfg_fixture(1);
+            let mut m = core::mem::zeroed::<cf_mission_t>();
+            mission_init(&mut m);
+            let mut r = -1; let mut g = -1; let mut s = 0; let mut d = 0.0;
+            let red_hi = [410.0, 456.0, 24.0, 24.0, 600.0];
+            let grn_hi = [230.0, 455.0, 24.0, 24.0, 580.0];
+            let red_one = [330.0, 300.0, 24.0, 24.0, 600.0];
+            let grn_low = [250.0, 300.0, 24.0, 24.0, 580.0];
+            let empty = [0.0f64; 5];
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           1.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 1);
+            assert_eq!(m.gate_passed, 1);
+            // pasangan hilang sesaat setelah cooldown (mis. tertutup tepi frame):
+            // latch tetap, jangan hitung ulang gerbang yang sama.
+            assert_eq!(mission_select_gate(&mut m, &cfg, empty.as_ptr(), 0, empty.as_ptr(), 0,
+                                           4.5, &mut r, &mut g, &mut s, &mut d), 0);
+            assert_eq!(m.gate_passed, 1);
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           4.6, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 1);
+            // keluar zona pass (pasangan terlihat tapi belum lewat) reset latch
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_one.as_ptr(), 1, grn_low.as_ptr(), 1,
+                                           6.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gate_passed, 0);
+            assert_eq!(mission_select_gate(&mut m, &cfg, red_hi.as_ptr(), 1, grn_hi.as_ptr(), 1,
+                                           7.0, &mut r, &mut g, &mut s, &mut d), 1);
+            assert_eq!(m.gates_passed, 2);
         }
     }
 
